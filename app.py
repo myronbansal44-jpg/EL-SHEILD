@@ -13,7 +13,7 @@ st.subheader("AI-Powered Climate Intelligence & Early Response System")
 st.write("Connecting global climate data with local community preparedness.")
 st.divider()
 
-data_folder = Path(__file__).parent / "data"
+data_folder = Path(__file__).parent
 roni_path = data_folder / "roni_noaa.csv"
 ludhiana_path = data_folder / "ludhiana_monthly_rainfall.csv"
 
