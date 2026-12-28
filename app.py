@@ -115,7 +115,6 @@ def plot_full_csv(df: pd.DataFrame, chart_type: str = "line", height: int = 450)
     if not num_cols:
         st.caption("No numeric columns found to graph.")
         return
-st.title("🌍 EL-SHIELD: 5-Stage Climate & Village Alert System")
 
     non_num_cols = [c for c in plot_df.columns if c not in num_cols]
     if non_num_cols:
@@ -154,7 +153,7 @@ rain_df = pd.read_csv(RAIN_PATH) if RAIN_PATH.exists() else None
 log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
 ludhiana_weather, weather_err = fetch_ludhiana_weather()
 
-st.title("EL-SHIELD: 5-Stage Climate & Village Alert System")
+st.title("🌍 EL-SHIELD: 5-Stage Climate & Village Alert System")
 st.caption("Serial View: Stage 1 (NOAA) → Stage 2 (Weather & Sensors) → Stage 3 (Dashboard & Live Ludhiana Weather) → Stage 4 (Water Action) → Stage 5 (Alerts & Relay)")
 
 df = load_villages()
