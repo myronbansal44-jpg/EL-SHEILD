@@ -5,7 +5,7 @@ import json
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="EL-SHIELD", layout="wide")
+st.set_page_config(page_title="EL-SHIELD", page_icon="🌍", layout="wide")
 
 LOG_PATH = Path("alerts_log.csv")
 RONI_PATH = Path("roni_noaa.csv")
@@ -115,6 +115,7 @@ def plot_full_csv(df: pd.DataFrame, chart_type: str = "line", height: int = 450)
     if not num_cols:
         st.caption("No numeric columns found to graph.")
         return
+st.title("🌍 EL-SHIELD: 5-Stage Climate & Village Alert System")
 
     non_num_cols = [c for c in plot_df.columns if c not in num_cols]
     if non_num_cols:
