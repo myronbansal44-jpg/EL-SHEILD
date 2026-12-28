@@ -144,7 +144,7 @@ def _coerce_numeric_cols(df: pd.DataFrame, date_col: str | None) -> list[str]:
                 df[c]
                 .astype(str)
                 .str.strip()
-                .replace({"": None, "NA": None, "nan": None, "None": None}),
+                .replace({"": None, "NA": None, "nan": None, "None": None, "-99.99": None}),
                 errors="coerce",
             )
             if coerced.notna().sum() >= max(3, int(0.3 * len(df))):
@@ -217,54 +217,97 @@ def plot_full_csv(
         st.caption("No valid numeric values to plot.")
         return
 
-    x_axis = (
-        alt.Axis(labelAngle=-45, format="%Y-%m")
-        if x_type == "T"
-        else alt.Axis(labelAngle=-45)
-    )
-    x_enc = alt.X(f"{x_col}:{x_type}", title=x_title, axis=x_axis)
+    # Use ISO strings for temporal X so Vega-Lite never drops the line on mixed-type layers
+    if x_type == "T":
+        melted["_x_plot"] = pd.to_datetime(melted[x_col]).dt.strftime("%Y-%m-%d")
+        x_plot_col = "_x_plot"
+        x_enc = alt.X(
+            f"{x_plot_col}:O",
+            title=x_title,
+            axis=alt.Axis(labelAngle=-45, values=melted[x_plot_col].iloc[:: max(1, len(melted) // 14)].tolist()),
+        )
+    else:
+        x_plot_col = x_col
+        x_enc = alt.X(f"{x_plot_col}:{x_type}", title=x_title, axis=alt.Axis(labelAngle=-45))
+
+    melted["legend_label"] = melted["series"].apply(lambda s: f"RONI ({s})")
 
     try:
-        base_line = (
+        roni_line = (
             alt.Chart(melted)
-            .mark_line(strokeWidth=2.2, color="#111827")
+            .mark_line(strokeWidth=2.4)
             .encode(
                 x=x_enc,
                 y=alt.Y("value:Q", title="RONI / Index", scale=alt.Scale(zero=False)),
                 detail="series:N",
+                color=alt.Color(
+                    "legend_label:N",
+                    scale=alt.Scale(
+                        domain=[
+                            *melted["legend_label"].unique().tolist(),
+                            "El Niño (+0.5)",
+                            "La Niña (-0.5)",
+                        ],
+                        range=[
+                            "#111827",
+                            "#0f766e",
+                            "#7c3aed",
+                            "#e11d48",
+                            "#2563eb",
+                        ][: len(melted["legend_label"].unique()) + 2],
+                    ),
+                    legend=alt.Legend(title="Series & Thresholds"),
+                ),
                 tooltip=[
-                    alt.Tooltip(f"{x_col}:{x_type}", title=x_title),
+                    alt.Tooltip(f"{x_plot_col}:O" if x_type == "T" else f"{x_plot_col}:{x_type}", title=x_title),
                     alt.Tooltip("series:N", title="Series"),
                     alt.Tooltip("value:Q", title="Value", format=".2f"),
                 ],
             )
         )
 
-        layers = [base_line]
+        layers = [roni_line]
 
         if show_enso_thresholds:
-            el_nino_rule = (
-                alt.Chart(pd.DataFrame({"y": [0.5]}))
-                .mark_rule(color="#e11d48", strokeDash=[6, 4], strokeWidth=2)
-                .encode(y="y:Q")
+            thresh_df = pd.DataFrame(
+                [
+                    {"y": 0.5, "legend_label": "El Niño (+0.5)"},
+                    {"y": -0.5, "legend_label": "La Niña (-0.5)"},
+                ]
             )
-            la_nina_rule = (
-                alt.Chart(pd.DataFrame({"y": [-0.5]}))
-                .mark_rule(color="#2563eb", strokeDash=[6, 4], strokeWidth=2)
-                .encode(y="y:Q")
+            ref_lines = (
+                alt.Chart(thresh_df)
+                .mark_rule(strokeDash=[6, 4], strokeWidth=2.2)
+                .encode(
+                    y="y:Q",
+                    color=alt.Color(
+                        "legend_label:N",
+                        scale=alt.Scale(
+                            domain=[
+                                *melted["legend_label"].unique().tolist(),
+                                "El Niño (+0.5)",
+                                "La Niña (-0.5)",
+                            ],
+                            range=[
+                                "#111827",
+                                "#0f766e",
+                                "#7c3aed",
+                                "#e11d48",
+                                "#2563eb",
+                            ][: len(melted["legend_label"].unique()) + 2],
+                        ),
+                        legend=alt.Legend(title="Series & Thresholds"),
+                    ),
+                )
             )
-            layers.extend([el_nino_rule, la_nina_rule])
-            st.caption(
-                "Series: **RONI / Index** (solid dark line)  |  "
-                "Thresholds: **Red dashed = +0.5 (El Niño)**, **Blue dashed = -0.5 (La Niña)**"
-            )
+            layers.append(ref_lines)
 
         st.altair_chart(
             alt.layer(*layers).properties(height=height).interactive(),
             use_container_width=True,
         )
     except Exception:
-        fallback = melted.pivot_table(index=x_col, columns="series", values="value")
+        fallback = melted.pivot_table(index=x_plot_col, columns="series", values="value")
         st.line_chart(fallback, height=height, use_container_width=True)
 
 
@@ -293,13 +336,13 @@ ludhiana_weather, weather_err = fetch_ludhiana_weather()
 
 st.title("🌍 EL-SHIELD: 5-Stage Climate & Village Alert System")
 st.caption(
-    "Serial View: Stage 1 (NOAA) → Stage 2 (Weather & Sensors) → Stage 3 (Dashboard & Live Ludhiana Weather) → Stage 4 (Water Action) → Stage 5 (Alerts & Relay)"
+    "🌍 Serial View: Stage 1 (NOAA) → Stage 2 (Weather & Sensors) → Stage 3 (Dashboard & Live Ludhiana Weather) → Stage 4 (Water Action) → Stage 5 (Alerts & Relay)"
 )
 
 df = load_villages()
 
 # Sidebar Controls
-st.sidebar.header("Stage 2 & 3: Village B Live Demo")
+st.sidebar.header("🌍 Stage 2 & 3: Village B Live Demo")
 st.sidebar.caption(
     "Sliders simulate Arduino Uno USB (`pyserial`) readings: Soil, DHT22 Temp & Water Level."
 )
@@ -319,7 +362,7 @@ st.sidebar.divider()
 st.sidebar.subheader("Separate Checks (Not in 0–100 Score)")
 rain_status = st.sidebar.radio("Rain Sensor (Live Check)", ["Dry", "Raining"])
 el_nino = st.sidebar.selectbox(
-    "El Niño Seasonal Outlook (RONI / Niño 3.4 / SOI)",
+    "🌍 El Niño Seasonal Outlook (RONI / Niño 3.4 / SOI)",
     ["Normal", "Watch", "El Niño Alert"],
 )
 
@@ -352,4 +395,104 @@ selected_village = st.sidebar.selectbox(
 )
 if st.sidebar.button("Test Red Alert"):
     msg = "ਪਾਣੀ ਦੀ ਕਮੀ ਦਾ ਖ਼ਤਰਾ ਹੈ। ਪਾਣੀ ਦੀ ਵਰਤੋਂ ਸੰਭਾਲ ਕੇ ਕਰੋ।"
-    
+    st.error(f"TEST ALERT ({selected_village}): {msg}")
+    log_alert(selected_village, "Red", 0, "TEST", msg)
+    log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
+
+if st.sidebar.button("Save Red Alerts to Log"):
+    red_rows = result_df[result_df["tier"] == "Red"]
+    if red_rows.empty:
+        st.sidebar.info("No villages are currently in Red.")
+    else:
+        for _, r in red_rows.iterrows():
+            log_alert(
+                r["village"], r["tier"], r["score"], r["mode"].upper(), r["punjabi_alert"]
+            )
+        st.sidebar.success(f"Saved {len(red_rows)} Red alert(s) to alerts_log.csv")
+        log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
+
+# Real Values Strip
+st.subheader("🌍 Live Real Values Summary (All 5 Stages)")
+m1, m2, m3, m4, m5 = st.columns(5)
+with m1:
+    if roni_df is not None:
+        r_col, r_val = get_latest_value(roni_df)
+        st.metric(
+            "🌍 Stage 1: NOAA RONI",
+            f"{r_val}" if r_val is not None else "Loaded",
+            f"{len(roni_df)} rows ({r_col})",
+        )
+    else:
+        st.metric("🌍 Stage 1: NOAA RONI", "Missing", "Check roni_noaa.csv")
+with m2:
+    if rain_df is not None:
+        rn_col, rn_val = get_latest_value(rain_df)
+        st.metric(
+            "Stage 2: Ludhiana Rain",
+            f"{rn_val}" if rn_val is not None else "Loaded",
+            f"Sensor: {rain_status}",
+        )
+    else:
+        st.metric("Stage 2: Ludhiana Rain", rain_status, "Live Sensor")
+with m3:
+    if ludhiana_weather:
+        st.metric(
+            "Stage 3: Ludhiana Temp",
+            f"{ludhiana_weather.get('temperature_2m')} °C",
+            f"Score: {b_row['score']}/100",
+        )
+    else:
+        st.metric(
+            "Stage 3: Village B Score", f"{b_row['score']} / 100", f"Tier: {b_row['tier']}"
+        )
+with m4:
+    short_action = (
+        "Pump OFF"
+        if b_row["tier"] == "Green"
+        else ("Timed Drip" if b_row["tier"] == "Yellow" else "Stop Watering")
+    )
+    st.metric(
+        "Stage 4: Water Action",
+        short_action,
+        f"W:{b_water}% S:{b_soil}% T:{b_temp}°C",
+    )
+with m5:
+    alert_count = len(log_df) if log_df is not None else 0
+    st.metric("Stage 5: Alerts Logged", f"{alert_count}", "Hub 4G + Offline Relay")
+
+st.divider()
+
+# ==========================================================
+# STAGE 1: GLOBAL CLIMATE DATA
+# ==========================================================
+st.header("🌍 Stage 1: Global Climate Data — NOAA CSV (Niño 3.4, RONI, SOI)")
+st.info(f"🌍 **Seasonal Outlook (Separate Input):** {el_nino}")
+if roni_df is not None:
+    st.caption(f"Full timeline graph showing ALL {len(roni_df)} rows from `roni_noaa.csv`")
+    plot_full_csv(
+        roni_df, chart_type="line", height=450, show_enso_thresholds=True
+    )
+    with st.expander("View latest NOAA RONI data rows"):
+        st.dataframe(roni_df.tail(15), use_container_width=True)
+else:
+    st.warning("`roni_noaa.csv` not found in repository.")
+
+st.divider()
+
+# ==========================================================
+# STAGE 2: WEATHER & FIELD SENSORS
+# ==========================================================
+st.header("Stage 2: Weather (IMD + Open-Meteo Ludhiana) & Field Sensors")
+s2_col1, s2_col2, s2_col3, s2_col4 = st.columns(4)
+s2_col1.metric("Stored Water (40%)", f"{b_water}%")
+s2_col2.metric("Soil Moisture (40%)", f"{b_soil}%")
+s2_col3.metric("Temp / DHT22 (20%)", f"{b_temp} °C")
+s2_col4.metric("Rain Sensor (Separate)", rain_status)
+if rain_df is not None:
+    st.caption(
+        f"Full historical graph showing ALL {len(rain_df)} rows from `ludhiana_monthly_rainfall.csv`"
+    )
+    plot_full_csv(rain_df, chart_type="bar", height=400)
+    with st.expander("View latest Ludhiana rainfall data rows"):
+        st.dataframe(
+            
