@@ -96,6 +96,30 @@ def highlight_tier(row):
         return ["background-color: #f8d7da; color: #721c24"] * len(row)
 
 
+def plot_csv_trend(df: pd.DataFrame, chart_type: str = "line", tail_n: int = 24) -> None:
+    """Safely plots numeric columns from any CSV without needing hardcoded column names."""
+    recent = df.tail(tail_n).copy()
+    num_cols = recent.select_dtypes(include="number").columns.tolist()
+    if not num_cols:
+        st.caption("No numeric columns found to graph.")
+        return
+
+    # Use first non-numeric column (like Date/Month) as index if available
+    non_num_cols = [c for c in recent.columns if c not in num_cols]
+    if non_num_cols:
+        recent = recent.set_index(non_num_cols[0])
+
+    # Avoid plotting Year as a big bar alongside rainfall/RONI
+    plot_cols = [c for c in num_cols if c.lower() not in ("year", "yr", "id")]
+    if not plot_cols:
+        plot_cols = num_cols
+
+    if chart_type == "bar":
+        st.bar_chart(recent[plot_cols], use_container_width=True)
+    else:
+        st.line_chart(recent[plot_cols], use_container_width=True)
+
+
 st.title("EL-SHIELD: 5-Stage Climate & Village Alert System")
 st.caption(
     "Stage 1: NOAA (Niño 3.4, RONI, SOI)  |  Stage 2: IMD + Open-Meteo (Ludhiana) & Field Sensors  |  "
@@ -182,16 +206,21 @@ st.code(
     language="text",
 )
 
-# Side-by-Side Climate & Rainfall Baseline Data (Stages 1 & 2)
+# NEW: Live Score Bar Chart
+st.markdown("**Village Preparedness Score Graph (0–100)**")
+st.bar_chart(result_df.set_index("village")["score"], use_container_width=True)
+
+# Side-by-Side Climate & Rainfall Baseline Data + Graphs (Stages 1 & 2)
 st.divider()
-st.subheader("Stages 1–2: Global Climate & Local Weather Baseline Data")
+st.subheader("Stages 1–2: Global Climate & Local Weather Baseline Data & Graphs")
 data_col1, data_col2 = st.columns(2)
 
 with data_col1:
     st.markdown("**Stage 1: Global Climate Data — NOAA CSV (Niño 3.4, RONI, SOI)**")
     if RONI_PATH.exists():
         roni_df = pd.read_csv(RONI_PATH)
-        st.caption(f"Loaded `roni_noaa.csv` ({len(roni_df)} rows — showing latest 5)")
+        st.caption(f"Loaded `roni_noaa.csv` ({len(roni_df)} rows — graph shows latest 24)")
+        plot_csv_trend(roni_df, chart_type="line", tail_n=24)
         st.dataframe(roni_df.tail(5), use_container_width=True)
     else:
         st.warning("`roni_noaa.csv` not found in repository.")
@@ -200,7 +229,8 @@ with data_col2:
     st.markdown("**Stage 2: Weather Data — IMD + Open-Meteo (Ludhiana Rainfall)**")
     if RAIN_PATH.exists():
         rain_df = pd.read_csv(RAIN_PATH)
-        st.caption(f"Loaded `ludhiana_monthly_rainfall.csv` ({len(rain_df)} rows — showing latest 5)")
+        st.caption(f"Loaded `ludhiana_monthly_rainfall.csv` ({len(rain_df)} rows — graph shows latest 24)")
+        plot_csv_trend(rain_df, chart_type="bar", tail_n=24)
         st.dataframe(rain_df.tail(5), use_container_width=True)
     else:
         st.warning("`ludhiana_monthly_rainfall.csv` not found in repository.")
