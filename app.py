@@ -378,4 +378,95 @@ else:
 
 st.divider()
 
-               
+# ==========================================================
+# STAGE 2: WEATHER & FIELD SENSORS
+# ==========================================================
+st.header("Stage 2: Weather (IMD + Open-Meteo Ludhiana) & Field Sensors")
+s2_col1, s2_col2, s2_col3, s2_col4 = st.columns(4)
+s2_col1.metric("Stored Water (40%)", f"{b_water}%")
+s2_col2.metric("Soil Moisture (40%)", f"{b_soil}%")
+s2_col3.metric("Temp / DHT22 (20%)", f"{b_temp} °C")
+s2_col4.metric("Rain Sensor (Separate)", rain_status)
+if rain_df is not None:
+    st.caption(
+        f"Full historical graph showing ALL {len(rain_df)} rows from `ludhiana_monthly_rainfall.csv`"
+    )
+    plot_full_csv(rain_df, chart_type="bar", height=400)
+    with st.expander("View latest Ludhiana rainfall data rows"):
+        st.dataframe(rain_df.tail(15), use_container_width=True)
+else:
+    st.warning("`ludhiana_monthly_rainfall.csv` not found in repository.")
+
+st.divider()
+
+# ==========================================================
+# STAGE 3: 1-PAGE DASHBOARD + LIVE LUDHIANA CITY WEATHER
+# ==========================================================
+st.header("Stage 3: 1-Page Streamlit Dashboard & Live Ludhiana City Weather")
+st.subheader("Live Weather — Ludhiana, Punjab (Open-Meteo)")
+if ludhiana_weather:
+    w1, w2, w3, w4 = st.columns(4)
+    w1.metric("Temperature", f"{ludhiana_weather.get('temperature_2m')} °C")
+    w2.metric("Humidity", f"{ludhiana_weather.get('relative_humidity_2m')} %")
+    w3.metric("Precipitation (Rain)", f"{ludhiana_weather.get('precipitation')} mm")
+    w4.metric("Wind Speed", f"{ludhiana_weather.get('wind_speed_10m')} km/h")
+    st.caption(
+        f"Updated at: {ludhiana_weather.get('time')} IST  |  Coordinates: 30.9010°N, 75.8573°E"
+    )
+else:
+    st.warning(
+        f"Live Ludhiana weather unavailable offline ({weather_err}). Local sensor values are still active."
+    )
+
+st.subheader("Village Preparedness Table (USB/`pyserial` Ready + Simulated Villages)")
+styled_df = result_df.style.apply(highlight_tier, axis=1)
+st.dataframe(styled_df, use_container_width=True)
+
+st.markdown("**Village Preparedness Score Graph (0–100)**")
+st.bar_chart(result_df.set_index("village")["score"], height=320, use_container_width=True)
+
+st.divider()
+
+# ==========================================================
+# STAGE 4: SMART WATER-SAVING ACTION
+# ==========================================================
+st.header("Stage 4: Smart Water-Saving Action & 16×2 LCD Preview")
+st.code(
+    f"16x2 LCD PREVIEW (Village B) |  SCORE: {b_row['score']}/100  [{b_row['tier'].upper()}]  |  {b_row['stage_4_action']}",
+    language="text",
+)
+a1, a2, a3 = st.columns(3)
+a1.success("**GREEN (70–100):** Pump OFF — Routine monitoring")
+a2.warning("**YELLOW (40–69):** Timed Drip — Save water")
+a3.error("**RED (0–39):** Buzzer + Stop Normal Watering")
+
+st.divider()
+
+# ==========================================================
+# STAGE 5: COMMUNITY NOTIFICATION & OFFLINE RELAY
+# ==========================================================
+st.header("Stage 5: Community Notification, Punjabi Alerts & Offline Relay")
+st.info(
+    "📡 **Network Architecture:** 1 Hub Village (Internet / 4G) → Nearby Villages alerted offline via local radio relay."
+)
+if b_row["tier"] == "Green":
+    st.success(
+        f"**Village B Status ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}"
+    )
+elif b_row["tier"] == "Yellow":
+    st.warning(
+        f"**Village B Alert ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}"
+    )
+else:
+    st.error(
+        f"**Village B Alert ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}"
+    )
+
+st.subheader("Offline Alert Log (`alerts_log.csv`)")
+if log_df is not None:
+    st.dataframe(log_df.iloc[::-1], use_container_width=True)
+else:
+    st.caption(
+        "No alerts logged yet. Click 'Test Red Alert' or 'Save Red Alerts to Log' in the sidebar."
+    )
+    
