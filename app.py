@@ -108,7 +108,7 @@ def get_latest_value(df: pd.DataFrame):
     col = num_cols[-1]
     val = df[col].dropna().iloc[-1] if not df[col].dropna().empty else None
     return col, val 
-    use_container_width=True)
+
 
 def plot_full_csv(df: pd.DataFrame, chart_type: str = "line", height: int = 450) -> None:
     plot_df = df.copy()
