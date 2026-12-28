@@ -1,5 +1,7 @@
 from datetime import datetime
 from pathlib import Path
+import urllib.request
+import json
 import pandas as pd
 import streamlit as st
 
@@ -96,36 +98,63 @@ def highlight_tier(row):
         return ["background-color: #f8d7da; color: #721c24"] * len(row)
 
 
-def plot_csv_trend(df: pd.DataFrame, chart_type: str = "line", tail_n: int = 24) -> None:
-    """Safely plots numeric columns from any CSV without needing hardcoded column names."""
-    recent = df.tail(tail_n).copy()
-    num_cols = recent.select_dtypes(include="number").columns.tolist()
+def get_latest_value(df: pd.DataFrame):
+    num_cols = [c for c in df.select_dtypes(include="number").columns if c.lower() not in ("year", "yr", "id")]
+    if not num_cols:
+        num_cols = df.select_dtypes(include="number").columns.tolist()
+    if not num_cols:
+        return None, None
+    col = num_cols[-1]
+    val = df[col].dropna().iloc[-1] if not df[col].dropna().empty else None
+    return col, val
+
+
+def plot_full_csv(df: pd.DataFrame, chart_type: str = "line", height: int = 450) -> None:
+    plot_df = df.copy()
+    num_cols = plot_df.select_dtypes(include="number").columns.tolist()
     if not num_cols:
         st.caption("No numeric columns found to graph.")
         return
 
-    # Use first non-numeric column (like Date/Month) as index if available
-    non_num_cols = [c for c in recent.columns if c not in num_cols]
+    non_num_cols = [c for c in plot_df.columns if c not in num_cols]
     if non_num_cols:
-        recent = recent.set_index(non_num_cols[0])
+        plot_df = plot_df.set_index(non_num_cols[0])
 
-    # Avoid plotting Year as a big bar alongside rainfall/RONI
     plot_cols = [c for c in num_cols if c.lower() not in ("year", "yr", "id")]
     if not plot_cols:
         plot_cols = num_cols
 
     if chart_type == "bar":
-        st.bar_chart(recent[plot_cols], use_container_width=True)
+        st.bar_chart(plot_df[plot_cols], height=height, use_container_width=True)
     else:
-        st.line_chart(recent[plot_cols], use_container_width=True)
+        st.line_chart(plot_df[plot_cols], height=height, use_container_width=True)
 
+
+@st.cache_data(ttl=600)
+def fetch_ludhiana_weather():
+    """Fetches live weather for Ludhiana, Punjab from Open-Meteo (no API key needed)."""
+    url = (
+        "https://api.open-meteo.com/v1/forecast?"
+        "latitude=30.9010&longitude=75.8573"
+        "&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m"
+        "&timezone=Asia/Kolkata"
+    )
+    try:
+        with urllib.request.urlopen(url, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data.get("current"), None
+    except Exception as e:
+        return None, str(e)
+
+
+# Load CSVs up front
+roni_df = pd.read_csv(RONI_PATH) if RONI_PATH.exists() else None
+rain_df = pd.read_csv(RAIN_PATH) if RAIN_PATH.exists() else None
+log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
+ludhiana_weather, weather_err = fetch_ludhiana_weather()
 
 st.title("EL-SHIELD: 5-Stage Climate & Village Alert System")
-st.caption(
-    "Stage 1: NOAA (Niño 3.4, RONI, SOI)  |  Stage 2: IMD + Open-Meteo (Ludhiana) & Field Sensors  |  "
-    "Stage 3: 1-Page Dashboard (USB/pyserial ready)  |  Stage 4: Smart Water-Saving Action  |  "
-    "Stage 5: LEDs, Buzzer, SMS, Punjabi Voice & Offline Radio Relay"
-)
+st.caption("Serial View: Stage 1 (NOAA) → Stage 2 (Weather & Sensors) → Stage 3 (Dashboard & Live Ludhiana Weather) → Stage 4 (Water Action) → Stage 5 (Alerts & Relay)")
 
 df = load_villages()
 
@@ -143,23 +172,7 @@ st.sidebar.subheader("Separate Checks (Not in 0–100 Score)")
 rain_status = st.sidebar.radio("Rain Sensor (Live Check)", ["Dry", "Raining"])
 el_nino = st.sidebar.selectbox("El Niño Seasonal Outlook (RONI / Niño 3.4 / SOI)", ["Normal", "Watch", "El Niño Alert"])
 
-# Top Row: Separate Inputs + Hub Status
-top_col1, top_col2, top_col3 = st.columns(3)
-with top_col1:
-    if rain_status == "Raining":
-        st.info("🌧️ **Rain Sensor:** Raining (Live Check)")
-    else:
-        st.info("☀️ **Rain Sensor:** Dry (Live Check)")
-with top_col2:
-    if el_nino == "El Niño Alert":
-        st.warning("🌍 **Stage 1 Outlook:** El Niño Alert (Separate Input)")
-    else:
-        st.info(f"🌍 **Stage 1 Outlook:** {el_nino} (Separate Input)")
-with top_col3:
-    st.success("📡 **Stage 5 Network:** 1 Hub Village (4G) + Offline Radio Relay")
-
-# Main Table: Stages 3, 4 & 5 Combined
-st.subheader("Stages 3–5: Live Village Smart Pole Alerts & Water-Saving Actions")
+# Score all villages
 scored_rows = []
 for _, row in df.iterrows():
     res = score_village(row["water_pct"], row["soil_pct"], row["temp_c"])
@@ -177,15 +190,17 @@ for _, row in df.iterrows():
             "punjabi_alert": res["status"],
         }
     )
-
 result_df = pd.DataFrame(scored_rows)
+b_row = result_df[result_df["village"] == "Village B"].iloc[0]
 
+# Sidebar Alert Buttons
 st.sidebar.divider()
 selected_village = st.sidebar.selectbox("Select village to test", df["village"].tolist())
 if st.sidebar.button("Test Red Alert"):
     msg = "ਪਾਣੀ ਦੀ ਕਮੀ ਦਾ ਖ਼ਤਰਾ ਹੈ। ਪਾਣੀ ਦੀ ਵਰਤੋਂ ਸੰਭਾਲ ਕੇ ਕਰੋ।"
     st.error(f"TEST ALERT ({selected_village}): {msg}")
     log_alert(selected_village, "Red", 0, "TEST", msg)
+    log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
 
 if st.sidebar.button("Save Red Alerts to Log"):
     red_rows = result_df[result_df["tier"] == "Red"]
@@ -195,51 +210,126 @@ if st.sidebar.button("Save Red Alerts to Log"):
         for _, r in red_rows.iterrows():
             log_alert(r["village"], r["tier"], r["score"], r["mode"].upper(), r["punjabi_alert"])
         st.sidebar.success(f"Saved {len(red_rows)} Red alert(s) to alerts_log.csv")
+        log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
 
+# Real Values Strip
+st.subheader("Live Real Values Summary (All 5 Stages)")
+m1, m2, m3, m4, m5 = st.columns(5)
+with m1:
+    if roni_df is not None:
+        r_col, r_val = get_latest_value(roni_df)
+        st.metric("Stage 1: NOAA RONI", f"{r_val}" if r_val is not None else "Loaded", f"{len(roni_df)} rows ({r_col})")
+    else:
+        st.metric("Stage 1: NOAA RONI", "Missing", "Check roni_noaa.csv")
+with m2:
+    if rain_df is not None:
+        rn_col, rn_val = get_latest_value(rain_df)
+        st.metric("Stage 2: Ludhiana Rain", f"{rn_val}" if rn_val is not None else "Loaded", f"Sensor: {rain_status}")
+    else:
+        st.metric("Stage 2: Ludhiana Rain", rain_status, "Live Sensor")
+with m3:
+    if ludhiana_weather:
+        st.metric("Stage 3: Ludhiana Temp", f"{ludhiana_weather.get('temperature_2m')} °C", f"Score: {b_row['score']}/100")
+    else:
+        st.metric("Stage 3: Village B Score", f"{b_row['score']} / 100", f"Tier: {b_row['tier']}")
+with m4:
+    short_action = "Pump OFF" if b_row["tier"] == "Green" else ("Timed Drip" if b_row["tier"] == "Yellow" else "Stop Watering")
+    st.metric("Stage 4: Water Action", short_action, f"W:{b_water}% S:{b_soil}% T:{b_temp}°C")
+with m5:
+    alert_count = len(log_df) if log_df is not None else 0
+    st.metric("Stage 5: Alerts Logged", f"{alert_count}", "Hub 4G + Offline Relay")
+
+st.divider()
+
+# ==========================================================
+# STAGE 1: GLOBAL CLIMATE DATA
+# ==========================================================
+st.header("Stage 1: Global Climate Data — NOAA CSV (Niño 3.4, RONI, SOI)")
+st.info(f"🌍 **Seasonal Outlook (Separate Input):** {el_nino}")
+if roni_df is not None:
+    st.caption(f"Full timeline graph showing ALL {len(roni_df)} rows from `roni_noaa.csv`")
+    plot_full_csv(roni_df, chart_type="line", height=450)
+    with st.expander("View latest NOAA RONI data rows"):
+        st.dataframe(roni_df.tail(15), use_container_width=True)
+else:
+    st.warning("`roni_noaa.csv` not found in repository.")
+
+st.divider()
+
+# ==========================================================
+# STAGE 2: WEATHER & FIELD SENSORS
+# ==========================================================
+st.header("Stage 2: Weather (IMD + Open-Meteo Ludhiana) & Field Sensors")
+s2_col1, s2_col2, s2_col3, s2_col4 = st.columns(4)
+s2_col1.metric("Stored Water (40%)", f"{b_water}%")
+s2_col2.metric("Soil Moisture (40%)", f"{b_soil}%")
+s2_col3.metric("Temp / DHT22 (20%)", f"{b_temp} °C")
+s2_col4.metric("Rain Sensor (Separate)", rain_status)
+
+if rain_df is not None:
+    st.caption(f"Full historical graph showing ALL {len(rain_df)} rows from `ludhiana_monthly_rainfall.csv`")
+    plot_full_csv(rain_df, chart_type="bar", height=400)
+    with st.expander("View latest Ludhiana rainfall data rows"):
+        st.dataframe(rain_df.tail(15), use_container_width=True)
+else:
+    st.warning("`ludhiana_monthly_rainfall.csv` not found in repository.")
+
+st.divider()
+
+# ==========================================================
+# STAGE 3: 1-PAGE DASHBOARD + LIVE LUDHIANA CITY WEATHER
+# ==========================================================
+st.header("Stage 3: 1-Page Streamlit Dashboard & Live Ludhiana City Weather")
+
+st.subheader("Live Weather — Ludhiana, Punjab (Open-Meteo)")
+if ludhiana_weather:
+    w1, w2, w3, w4 = st.columns(4)
+    w1.metric("Temperature", f"{ludhiana_weather.get('temperature_2m')} °C")
+    w2.metric("Humidity", f"{ludhiana_weather.get('relative_humidity_2m')} %")
+    w3.metric("Precipitation (Rain)", f"{ludhiana_weather.get('precipitation')} mm")
+    w4.metric("Wind Speed", f"{ludhiana_weather.get('wind_speed_10m')} km/h")
+    st.caption(f"Updated at: {ludhiana_weather.get('time')} IST  |  Coordinates: 30.9010°N, 75.8573°E")
+else:
+    st.warning(f"Live Ludhiana weather unavailable offline ({weather_err}). Local sensor values are still active.")
+
+st.subheader("Village Preparedness Table (USB/`pyserial` Ready + Simulated Villages)")
 styled_df = result_df.style.apply(highlight_tier, axis=1)
 st.dataframe(styled_df, use_container_width=True)
 
-# 16x2 LCD Preview for Village B
-b_row = result_df[result_df["village"] == "Village B"].iloc[0]
+st.markdown("**Village Preparedness Score Graph (0–100)**")
+st.bar_chart(result_df.set_index("village")["score"], height=320, use_container_width=True)
+
+st.divider()
+
+# ==========================================================
+# STAGE 4: SMART WATER-SAVING ACTION
+# ==========================================================
+st.header("Stage 4: Smart Water-Saving Action & 16×2 LCD Preview")
 st.code(
     f"16x2 LCD PREVIEW (Village B) |  SCORE: {b_row['score']}/100  [{b_row['tier'].upper()}]  |  {b_row['stage_4_action']}",
     language="text",
 )
+a1, a2, a3 = st.columns(3)
+a1.success("**GREEN (70–100):** Pump OFF — Routine monitoring")
+a2.warning("**YELLOW (40–69):** Timed Drip — Save water")
+a3.error("**RED (0–39):** Buzzer + Stop Normal Watering")
 
-# NEW: Live Score Bar Chart
-st.markdown("**Village Preparedness Score Graph (0–100)**")
-st.bar_chart(result_df.set_index("village")["score"], use_container_width=True)
-
-# Side-by-Side Climate & Rainfall Baseline Data + Graphs (Stages 1 & 2)
 st.divider()
-st.subheader("Stages 1–2: Global Climate & Local Weather Baseline Data & Graphs")
-data_col1, data_col2 = st.columns(2)
 
-with data_col1:
-    st.markdown("**Stage 1: Global Climate Data — NOAA CSV (Niño 3.4, RONI, SOI)**")
-    if RONI_PATH.exists():
-        roni_df = pd.read_csv(RONI_PATH)
-        st.caption(f"Loaded `roni_noaa.csv` ({len(roni_df)} rows — graph shows latest 24)")
-        plot_csv_trend(roni_df, chart_type="line", tail_n=24)
-        st.dataframe(roni_df.tail(5), use_container_width=True)
-    else:
-        st.warning("`roni_noaa.csv` not found in repository.")
+# ==========================================================
+# STAGE 5: COMMUNITY NOTIFICATION & OFFLINE RELAY
+# ==========================================================
+st.header("Stage 5: Community Notification, Punjabi Alerts & Offline Relay")
+st.info("📡 **Network Architecture:** 1 Hub Village (Internet / 4G) → Nearby Villages alerted offline via local radio relay.")
+if b_row["tier"] == "Green":
+    st.success(f"**Village B Status ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}")
+elif b_row["tier"] == "Yellow":
+    st.warning(f"**Village B Alert ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}")
+else:
+    st.error(f"**Village B Alert ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}")
 
-with data_col2:
-    st.markdown("**Stage 2: Weather Data — IMD + Open-Meteo (Ludhiana Rainfall)**")
-    if RAIN_PATH.exists():
-        rain_df = pd.read_csv(RAIN_PATH)
-        st.caption(f"Loaded `ludhiana_monthly_rainfall.csv` ({len(rain_df)} rows — graph shows latest 24)")
-        plot_csv_trend(rain_df, chart_type="bar", tail_n=24)
-        st.dataframe(rain_df.tail(5), use_container_width=True)
-    else:
-        st.warning("`ludhiana_monthly_rainfall.csv` not found in repository.")
-
-# Alert Log at Bottom
-st.divider()
-st.subheader("Stage 5: Offline Alert Log (`alerts_log.csv`)")
-if LOG_PATH.exists():
-    log_df = pd.read_csv(LOG_PATH)
+st.subheader("Offline Alert Log (`alerts_log.csv`)")
+if log_df is not None:
     st.dataframe(log_df.iloc[::-1], use_container_width=True)
 else:
     st.caption("No alerts logged yet. Click 'Test Red Alert' or 'Save Red Alerts to Log' in the sidebar.")
