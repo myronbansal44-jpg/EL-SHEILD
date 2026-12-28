@@ -1,201 +1,166 @@
+from datetime import datetime
 from pathlib import Path
 import pandas as pd
-import plotly.express as px
-import plotly.graph_objects as go
-import requests
 import streamlit as st
-from plotly.subplots import make_subplots
 
-st.set_page_config(page_title="EL-SHIELD", page_icon="🌍", layout="wide")
+st.set_page_config(page_title="EL-SHIELD", layout="wide")
 
-st.title("🌍 EL-SHIELD")
-st.subheader("AI-Powered Climate Intelligence & Early Response System")
-st.write("Connecting global climate data with local community preparedness.")
-st.divider()
+LOG_PATH = Path("alerts_log.csv")
 
-data_folder = Path(__file__).parent
-roni_path = data_folder / "roni_noaa.csv"
-ludhiana_path = data_folder / "ludhiana_monthly_rainfall.csv"
 
-latest_roni = 0.0
+def clamp_0_100(value: float) -> float:
+    return max(0.0, min(100.0, float(value)))
 
-# --- STAGE 1: GLOBAL CLIMATE DATA (NOAA RONI) ---
-try:
-  roni = pd.read_csv(roni_path)
-  roni["Date"] = pd.to_datetime(roni["Date"])
 
-  st.header("Stage 1: Global Climate Data (NOAA RONI)")
-  st.success("Real NOAA RONI data loaded successfully!")
+def temperature_score(temp_c: float, safe_max_c: float = 25.0, penalty_per_c: float = 4.0) -> float:
+    if temp_c <= safe_max_c:
+        return 100.0
+    return clamp_0_100(100.0 - (temp_c - safe_max_c) * penalty_per_c)
 
-  latest_row = roni.iloc[-1]
-  latest_roni = float(latest_row["RONI"])
 
-  col1, col2, col3 = st.columns(3)
-  col1.metric("Latest RONI Value", f"{latest_roni:.2f}")
-  col2.metric("Latest Season", f"{latest_row['SEAS']} {latest_row['YR']}")
-  col3.metric("Total Records", f"{len(roni)}")
+def score_village(water_pct: float, soil_pct: float, temp_c: float) -> dict:
+    water_s = clamp_0_100(water_pct)
+    soil_s = clamp_0_100(soil_pct)
+    temp_s = temperature_score(temp_c)
 
-  fig = px.line(
-      roni,
-      x="Date",
-      y="RONI",
-      title="NOAA Relative Oceanic Niño Index (RONI) — 1958 to Present",
-      labels={"RONI": "RONI Anomaly (°C)", "Date": "Year"},
-  )
-  fig.add_hline(
-      y=0.5,
-      line_dash="dash",
-      line_color="red",
-      annotation_text="El Niño (+0.5)",
-  )
-  fig.add_hline(
-      y=-0.5,
-      line_dash="dash",
-      line_color="blue",
-      annotation_text="La Niña (-0.5)",
-  )
-  st.plotly_chart(fig, use_container_width=True)
+    total_score = round(0.40 * water_s + 0.40 * soil_s + 0.20 * temp_s)
 
-except FileNotFoundError:
-  st.error(
-      "Could not find data/roni_noaa.csv. Please run `python convert_roni.py`"
-      " first."
-  )
+    if total_score >= 70:
+        tier = "Green"
+        status = "Routine monitoring"
+    elif total_score >= 40:
+        tier = "Yellow"
+        status = "ਪਾਣੀ ਬਚਾਓ! ਸਿੰਚਾਈ ਸਮਝਦਾਰੀ ਨਾਲ ਕਰੋ।"
+    else:
+        tier = "Red"
+        status = "ਪਾਣੀ ਦੀ ਕਮੀ ਦਾ ਖ਼ਤਰਾ ਹੈ। ਪਾਣੀ ਦੀ ਵਰਤੋਂ ਸੰਭਾਲ ਕੇ ਕਰੋ।"
 
-st.divider()
+    return {
+        "water_score": water_s,
+        "soil_score": soil_s,
+        "temp_score": temp_s,
+        "score": total_score,
+        "tier": tier,
+        "status": status,
+    }
 
-# --- STAGE 2: LOCAL LUDHIANA RAINFALL ---
-st.header("Stage 2: Local Ludhiana Monthly Rainfall (2026)")
-try:
-  rain = pd.read_csv(ludhiana_path)
-  rain["Date"] = pd.to_datetime(rain["Date"])
-  rain["Month_Label"] = rain["Date"].dt.strftime("%b %Y")
 
-  st.success("Ludhiana monthly rainfall data loaded successfully!")
+def log_alert(village: str, tier: str, score: float, alert_type: str, message: str) -> None:
+    new_row = pd.DataFrame(
+        [
+            {
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "village": village,
+                "tier": tier,
+                "score": score,
+                "type": alert_type,
+                "message": message,
+            }
+        ]
+    )
+    if LOG_PATH.exists():
+        new_row.to_csv(LOG_PATH, mode="a", header=False, index=False)
+    else:
+        new_row.to_csv(LOG_PATH, index=False)
 
-  fig_rain = go.Figure()
-  fig_rain.add_bar(
-      x=rain["Month_Label"],
-      y=rain["Actual_mm"],
-      name="Actual Rainfall (mm)",
-      marker_color="#1f77b4",
-  )
-  fig_rain.add_bar(
-      x=rain["Month_Label"],
-      y=rain["Normal_mm"],
-      name="Normal Rainfall (mm)",
-      marker_color="#aec7e8",
-  )
-  fig_rain.update_layout(
-      barmode="group",
-      title="Ludhiana: Actual vs. Normal Monthly Rainfall (mm)",
-      xaxis_title="Month",
-      yaxis_title="Rainfall (mm)",
-  )
-  st.plotly_chart(fig_rain, use_container_width=True)
 
-  with st.expander("View Ludhiana Monthly Rainfall Table"):
-    st.dataframe(rain, use_container_width=True)
+def load_villages() -> pd.DataFrame:
+    csv_path = Path("villages.csv")
+    if csv_path.exists():
+        return pd.read_csv(csv_path)
+    return pd.DataFrame(
+        [
+            {"village": "Village A", "water_pct": 90, "soil_pct": 85, "temp_c": 24, "mode": "preset"},
+            {"village": "Village B", "water_pct": 50, "soil_pct": 45, "temp_c": 30, "mode": "preset"},
+            {"village": "Village C", "water_pct": 20, "soil_pct": 25, "temp_c": 38, "mode": "preset"},
+        ]
+    )
 
-except FileNotFoundError:
-  st.error(
-      "Could not find data/ludhiana_monthly_rainfall.csv. Please run `python"
-      " make_monthly.py` first."
-  )
 
-st.divider()
+def highlight_tier(row):
+    if row["tier"] == "Green":
+        return ["background-color: #d4edda; color: #155724"] * len(row)
+    elif row["tier"] == "Yellow":
+        return ["background-color: #fff3cd; color: #856404"] * len(row)
+    else:
+        return ["background-color: #f8d7da; color: #721c24"] * len(row)
 
-# --- STAGE 3: LIVE LUDHIANA WEATHER (OPEN-METEO) ---
-st.header("Stage 3: Live Ludhiana Weather (Open-Meteo)")
-live_temp = 32
-try:
-  url = (
-      "https://api.open-meteo.com/v1/forecast"
-      "?latitude=30.9010&longitude=75.8573"
-      "&current=temperature_2m,relative_humidity_2m,precipitation"
-  )
-  response = requests.get(url, timeout=10)
-  response.raise_for_status()
-  current = response.json()["current"]
 
-  live_temp = float(current["temperature_2m"])
-  live_humidity = float(current["relative_humidity_2m"])
-  live_rain = float(current["precipitation"])
+st.title("EL-SHIELD Village Alert Demo")
 
-  w_col1, w_col2, w_col3 = st.columns(3)
-  w_col1.metric("Live Temperature", f"{live_temp:.1f} °C")
-  w_col2.metric("Humidity", f"{live_humidity:.0f}%")
-  w_col3.metric("Current Rain", f"{live_rain:.1f} mm")
-  st.success("Live Ludhiana weather updated from Open-Meteo!")
+df = load_villages()
 
-except Exception as e:
-  st.warning(f"Could not fetch live weather right now: {e}")
+# Sidebar Controls
+st.sidebar.header("Demo Controls")
+b_water = st.sidebar.slider("Village B Water %", 0, 100, 50)
+b_soil = st.sidebar.slider("Village B Soil %", 0, 100, 45)
+b_temp = st.sidebar.slider("Village B Temp (°C)", 10, 50, 30)
+mask = df["village"] == "Village B"
+df.loc[mask, ["water_pct", "soil_pct", "temp_c", "mode"]] = [b_water, b_soil, b_temp, "live"]
 
-st.divider() 
-from plotly.subplots import make_subplots; merged = pd.merge(roni.assign(YR=roni["YR"].astype(int), Month=pd.to_datetime(roni["Date"]).dt.month)[["YR", "Month", "RONI"]], rain.assign(YR=rain["YR"].astype(int), Month=rain["Month"].astype(int))[["YR", "Month", "Month_Label", "Departure_Pct"]], on=["YR", "Month"]); fig_cmp = make_subplots(specs=[[{"secondary_y": True}]]); fig_cmp.add_trace(go.Bar(x=merged["Month_Label"], y=merged["Departure_Pct"], name="Rain % vs Normal"), secondary_y=False); fig_cmp.add_trace(go.Scatter(x=merged["Month_Label"], y=merged["RONI"], name="RONI", mode="lines+markers"), secondary_y=True); st.plotly_chart(fig_cmp, use_container_width=True)
+# Separate Inputs: Rain Sensor & El Niño Outlook
+st.sidebar.divider()
+st.sidebar.subheader("Separate Checks")
+rain_status = st.sidebar.radio("Rain Sensor (Live Check)", ["Dry", "Raining"])
+el_nino = st.sidebar.selectbox("El Niño Seasonal Outlook", ["Normal", "Watch", "El Niño Alert"])
 
-# --- STAGE 4: LOCAL SENSOR SIMULATOR (ARDUINO SLIDERS) ---
-st.caption("Hardware Ready (Simulated Mode) — Arduino Uno serial disabled")
+# Display the two separate inputs at the top
+col1, col2 = st.columns(2)
+with col1:
+    if rain_status == "Raining":
+        st.info("🌧️ **Rain Sensor:** Raining (Live Check)")
+    else:
+        st.info("☀️ **Rain Sensor:** Dry (Live Check)")
+with col2:
+    if el_nino == "El Niño Alert":
+        st.warning("🌍 **Seasonal Outlook:** El Niño Alert (Separate Input)")
+    else:
+        st.info(f"🌍 **Seasonal Outlook:** {el_nino} (Separate Input)")
 
-p1, p2, p3 = st.columns(3)
-if p1.button("Normal"):
-  st.session_state.update(
-      {"soil": 60, "water": 75, "temp": 30.0, "mode": "Normal"}
-  )
-if p2.button("Heatwave Watch"):
-  st.session_state.update(
-      {"soil": 35, "water": 45, "temp": 42.0, "mode": "Heatwave Watch"}
-  )
-if p3.button("Drought Alert"):
-  st.session_state.update(
-      {"soil": 18, "water": 25, "temp": 44.5, "mode": "Drought Alert"}
-  )
+# Score every village
+scored_rows = []
+for _, row in df.iterrows():
+    res = score_village(row["water_pct"], row["soil_pct"], row["temp_c"])
+    scored_rows.append(
+        {
+            "village": row["village"],
+            "mode": row["mode"],
+            "water_pct": row["water_pct"],
+            "soil_pct": row["soil_pct"],
+            "temp_c": row["temp_c"],
+            "score": res["score"],
+            "tier": res["tier"],
+            "alert": res["status"],
+        }
+    )
 
-soil = st.slider(
-    "Soil Moisture (%)", 0, 100, st.session_state.get("soil", 60)
-)
-water = st.slider(
-    "Water Level (%)", 0, 100, st.session_state.get("water", 75)
-)
-temp = st.slider(
-    "Field Temp (°C)", 10.0, 50.0, st.session_state.get("temp", 30.0)
-)
+result_df = pd.DataFrame(scored_rows)
 
-st.info(
-    f"Active Mode: {st.session_state.get('mode', 'Custom')} | Soil: {soil}% |"
-    f" Water: {water}% | Temp: {temp}°C"
-)
-st.header("Stage 4: Local Field Sensors (Ludhiana Prototype)")
-st.write(
-    "Move these sliders to simulate your Arduino Uno sensors (replace with USB"
-    " serial later)."
-)
+# Alert Buttons in Sidebar
+st.sidebar.divider()
+selected_village = st.sidebar.selectbox("Select village to test", df["village"].tolist())
+if st.sidebar.button("Test Red Alert"):
+    msg = "ਪਾਣੀ ਦੀ ਕਮੀ ਦਾ ਖ਼ਤਰਾ ਹੈ। ਪਾਣੀ ਦੀ ਵਰਤੋਂ ਸੰਭਾਲ ਕੇ ਕਰੋ।"
+    st.error(f"TEST ALERT ({selected_village}): {msg}")
+    log_alert(selected_village, "Red", 0, "TEST", msg)
 
-s_col1, s_col2, s_col3 = st.columns(3)
-temperature = s_col3.slider(
-    "Air Temperature (°C)", 15, 50, int(round(live_temp))
-)
-key= "soil_slider" , "water_slider" , "temp_slider"
+if st.sidebar.button("Save Red Alerts to Log"):
+    red_rows = result_df[result_df["tier"] == "Red"]
+    if red_rows.empty:
+        st.sidebar.info("No villages are currently in Red.")
+    else:
+        for _, r in red_rows.iterrows():
+            log_alert(r["village"], r["tier"], r["score"], r["mode"].upper(), r["alert"])
+        st.sidebar.success(f"Saved {len(red_rows)} Red alert(s) to alerts_log.csv")
 
-st.divider()
+# Main Color-Coded Table
+styled_df = result_df.style.apply(highlight_tier, axis=1)
+st.dataframe(styled_df, use_container_width=True)
 
-# --- STAGE 5: SMART WATER-SAVING DECISION (GREEN / YELLOW / RED) ---
-st.header("Stage 5: Drought Alert & Water-Saving Action")
-
-if soil < 25 or water < 20 or (
-    temperature >= 42 and soil_moisture < 40
-):
-  st.error(
-      "🔴 **RED — DROUGHT ALERT:** Buzzer ON | Stop normal watering | Send SMS"
-      " / Punjabi Voice Alert"
-  )
-elif latest_roni >= 0.5 or soil_moisture < 45 or temperature >= 38:
-  st.warning(
-      "🟡 **YELLOW — WATCH MODE:** Timed Drip Irrigation ON | Monitor soil and"
-      " tank closely"
-  )
+# Alert Log Section
+st.subheader("Alert Log (`alerts_log.csv`)")
+if LOG_PATH.exists():
+    log_df = pd.read_csv(LOG_PATH)
+    st.dataframe(log_df.iloc[::-1], use_container_width=True)
 else:
-  st.success(
-      "🟢 **GREEN — SAFE:** Normal conditions | Water Pump OFF | Conserve energy"
-  )
-  
+    st.caption("No alerts logged yet. Click 'Test Red Alert' or 'Save Red Alerts to Log' in the sidebar.")
