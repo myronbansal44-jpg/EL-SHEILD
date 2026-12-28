@@ -6,6 +6,8 @@ import streamlit as st
 st.set_page_config(page_title="EL-SHIELD", layout="wide")
 
 LOG_PATH = Path("alerts_log.csv")
+RONI_PATH = Path("roni_noaa.csv")
+RAIN_PATH = Path("ludhiana_monthly_rainfall.csv")
 
 
 def clamp_0_100(value: float) -> float:
@@ -27,12 +29,18 @@ def score_village(water_pct: float, soil_pct: float, temp_c: float) -> dict:
 
     if total_score >= 70:
         tier = "Green"
+        action = "Pump OFF (Routine monitoring)"
+        notify = "Green LED | LCD Normal | Relay: Standby"
         status = "Routine monitoring"
     elif total_score >= 40:
         tier = "Yellow"
+        action = "Timed Drip (Save water)"
+        notify = "Yellow LED | SMS + Punjabi Voice Alert | Offline Radio Relay"
         status = "ਪਾਣੀ ਬਚਾਓ! ਸਿੰਚਾਈ ਸਮਝਦਾਰੀ ਨਾਲ ਕਰੋ।"
     else:
         tier = "Red"
+        action = "Buzzer + Stop Normal Watering"
+        notify = "Red LED + Buzzer | SMS + Punjabi Voice Alert | Offline Radio Relay"
         status = "ਪਾਣੀ ਦੀ ਕਮੀ ਦਾ ਖ਼ਤਰਾ ਹੈ। ਪਾਣੀ ਦੀ ਵਰਤੋਂ ਸੰਭਾਲ ਕੇ ਕਰੋ।"
 
     return {
@@ -41,6 +49,8 @@ def score_village(water_pct: float, soil_pct: float, temp_c: float) -> dict:
         "temp_score": temp_s,
         "score": total_score,
         "tier": tier,
+        "action": action,
+        "notify": notify,
         "status": status,
     }
 
@@ -86,38 +96,46 @@ def highlight_tier(row):
         return ["background-color: #f8d7da; color: #721c24"] * len(row)
 
 
-st.title("EL-SHIELD Village Alert Demo")
+st.title("EL-SHIELD: 5-Stage Climate & Village Alert System")
+st.caption(
+    "Stage 1: NOAA (Niño 3.4, RONI, SOI)  |  Stage 2: IMD + Open-Meteo (Ludhiana) & Field Sensors  |  "
+    "Stage 3: 1-Page Dashboard (USB/pyserial ready)  |  Stage 4: Smart Water-Saving Action  |  "
+    "Stage 5: LEDs, Buzzer, SMS, Punjabi Voice & Offline Radio Relay"
+)
 
 df = load_villages()
 
 # Sidebar Controls
-st.sidebar.header("Demo Controls")
-b_water = st.sidebar.slider("Village B Water %", 0, 100, 50)
-b_soil = st.sidebar.slider("Village B Soil %", 0, 100, 45)
-b_temp = st.sidebar.slider("Village B Temp (°C)", 10, 50, 30)
+st.sidebar.header("Stage 2 & 3: Village B Live Demo")
+st.sidebar.caption("Sliders simulate Arduino Uno USB (`pyserial`) readings: Soil, DHT22 Temp & Water Level.")
+b_water = st.sidebar.slider("Village B Water % (40%)", 0, 100, 50)
+b_soil = st.sidebar.slider("Village B Soil % (40%)", 0, 100, 45)
+b_temp = st.sidebar.slider("Village B Temp °C / DHT22 (20%)", 10, 50, 30)
 mask = df["village"] == "Village B"
-df.loc[mask, ["water_pct", "soil_pct", "temp_c", "mode"]] = [b_water, b_soil, b_temp, "live"]
+df.loc[mask, ["water_pct", "soil_pct", "temp_c", "mode"]] = [b_water, b_soil, b_temp, "live (USB/demo)"]
 
-# Separate Inputs: Rain Sensor & El Niño Outlook
 st.sidebar.divider()
-st.sidebar.subheader("Separate Checks")
+st.sidebar.subheader("Separate Checks (Not in 0–100 Score)")
 rain_status = st.sidebar.radio("Rain Sensor (Live Check)", ["Dry", "Raining"])
-el_nino = st.sidebar.selectbox("El Niño Seasonal Outlook", ["Normal", "Watch", "El Niño Alert"])
+el_nino = st.sidebar.selectbox("El Niño Seasonal Outlook (RONI / Niño 3.4 / SOI)", ["Normal", "Watch", "El Niño Alert"])
 
-# Display the two separate inputs at the top
-col1, col2 = st.columns(2)
-with col1:
+# Top Row: Separate Inputs + Hub Status
+top_col1, top_col2, top_col3 = st.columns(3)
+with top_col1:
     if rain_status == "Raining":
         st.info("🌧️ **Rain Sensor:** Raining (Live Check)")
     else:
         st.info("☀️ **Rain Sensor:** Dry (Live Check)")
-with col2:
+with top_col2:
     if el_nino == "El Niño Alert":
-        st.warning("🌍 **Seasonal Outlook:** El Niño Alert (Separate Input)")
+        st.warning("🌍 **Stage 1 Outlook:** El Niño Alert (Separate Input)")
     else:
-        st.info(f"🌍 **Seasonal Outlook:** {el_nino} (Separate Input)")
+        st.info(f"🌍 **Stage 1 Outlook:** {el_nino} (Separate Input)")
+with top_col3:
+    st.success("📡 **Stage 5 Network:** 1 Hub Village (4G) + Offline Radio Relay")
 
-# Score every village
+# Main Table: Stages 3, 4 & 5 Combined
+st.subheader("Stages 3–5: Live Village Smart Pole Alerts & Water-Saving Actions")
 scored_rows = []
 for _, row in df.iterrows():
     res = score_village(row["water_pct"], row["soil_pct"], row["temp_c"])
@@ -130,13 +148,14 @@ for _, row in df.iterrows():
             "temp_c": row["temp_c"],
             "score": res["score"],
             "tier": res["tier"],
-            "alert": res["status"],
+            "stage_4_action": res["action"],
+            "stage_5_outputs": res["notify"],
+            "punjabi_alert": res["status"],
         }
     )
 
 result_df = pd.DataFrame(scored_rows)
 
-# Alert Buttons in Sidebar
 st.sidebar.divider()
 selected_village = st.sidebar.selectbox("Select village to test", df["village"].tolist())
 if st.sidebar.button("Test Red Alert"):
@@ -150,17 +169,48 @@ if st.sidebar.button("Save Red Alerts to Log"):
         st.sidebar.info("No villages are currently in Red.")
     else:
         for _, r in red_rows.iterrows():
-            log_alert(r["village"], r["tier"], r["score"], r["mode"].upper(), r["alert"])
+            log_alert(r["village"], r["tier"], r["score"], r["mode"].upper(), r["punjabi_alert"])
         st.sidebar.success(f"Saved {len(red_rows)} Red alert(s) to alerts_log.csv")
 
-# Main Color-Coded Table
 styled_df = result_df.style.apply(highlight_tier, axis=1)
 st.dataframe(styled_df, use_container_width=True)
 
-# Alert Log Section
-st.subheader("Alert Log (`alerts_log.csv`)")
+# 16x2 LCD Preview for Village B
+b_row = result_df[result_df["village"] == "Village B"].iloc[0]
+st.code(
+    f"16x2 LCD PREVIEW (Village B) |  SCORE: {b_row['score']}/100  [{b_row['tier'].upper()}]  |  {b_row['stage_4_action']}",
+    language="text",
+)
+
+# Side-by-Side Climate & Rainfall Baseline Data (Stages 1 & 2)
+st.divider()
+st.subheader("Stages 1–2: Global Climate & Local Weather Baseline Data")
+data_col1, data_col2 = st.columns(2)
+
+with data_col1:
+    st.markdown("**Stage 1: Global Climate Data — NOAA CSV (Niño 3.4, RONI, SOI)**")
+    if RONI_PATH.exists():
+        roni_df = pd.read_csv(RONI_PATH)
+        st.caption(f"Loaded `roni_noaa.csv` ({len(roni_df)} rows — showing latest 5)")
+        st.dataframe(roni_df.tail(5), use_container_width=True)
+    else:
+        st.warning("`roni_noaa.csv` not found in repository.")
+
+with data_col2:
+    st.markdown("**Stage 2: Weather Data — IMD + Open-Meteo (Ludhiana Rainfall)**")
+    if RAIN_PATH.exists():
+        rain_df = pd.read_csv(RAIN_PATH)
+        st.caption(f"Loaded `ludhiana_monthly_rainfall.csv` ({len(rain_df)} rows — showing latest 5)")
+        st.dataframe(rain_df.tail(5), use_container_width=True)
+    else:
+        st.warning("`ludhiana_monthly_rainfall.csv` not found in repository.")
+
+# Alert Log at Bottom
+st.divider()
+st.subheader("Stage 5: Offline Alert Log (`alerts_log.csv`)")
 if LOG_PATH.exists():
     log_df = pd.read_csv(LOG_PATH)
     st.dataframe(log_df.iloc[::-1], use_container_width=True)
 else:
     st.caption("No alerts logged yet. Click 'Test Red Alert' or 'Save Red Alerts to Log' in the sidebar.")
+    
