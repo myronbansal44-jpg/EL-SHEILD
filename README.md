@@ -1,9 +1,14 @@
-# EL-SHIELD
+## EL-SHIELD: 5-Stage Climate & Village Alert System
 
-A Village Climate Preparedness Score (0–100) and Alert Dashboard built with Streamlit.
+EL-SHIELD combines seasonal climate baselines with live village preparedness scoring and offline-ready alerts on a single Streamlit dashboard (`app.py`):
 
-## What it does
-* Calculates a **0–100 score** using Stored Water (40%), Soil Moisture (40%), and Temperature (20%).
-* Shows color-coded tiers: **Green** (safe), **Yellow** (save water), and **Red** (shortage warning) with Punjabi alerts.
-* Tracks **Rain Sensor** and **El Niño Seasonal Outlook** separately.
-* Saves alerts with timestamps to `alerts_log.csv`.
+- **Stage 1 — Global Climate Data:** Full-timeline graph from `roni_noaa.csv` (Niño 3.4, RONI, SOI) plus a separate seasonal outlook check.
+- **Stage 2 — Weather & Field Sensors:** Historical rainfall from `ludhiana_monthly_rainfall.csv` (IMD + Open-Meteo Ludhiana), a separate rain sensor check, and live Village B inputs (stored water 40%, soil moisture 40%, temperature/DHT22 20%).
+- **Stage 3 — 1-Page Dashboard & Live City Weather:** Real-time Ludhiana weather (Open-Meteo), USB/`pyserial`-ready Village B controls, Village A/C presets, and a 0–100 preparedness score chart.
+- **Stage 4 — Smart Water-Saving Action:** 16×2 LCD preview and action tiers (**Green:** Pump OFF | **Yellow:** Timed Drip | **Red:** Buzzer + Stop Normal Watering).
+- **Stage 5 — Community Notification & Offline Relay:** LED, buzzer, SMS, Punjabi voice alert, and Hub (4G) → offline radio relay status, logged with timestamps to `alerts_log.csv`.
+
+### Run Locally
+```bash
+pip install streamlit pandas
+streamlit run app.py
