@@ -1,7 +1,8 @@
 from datetime import datetime
+import json
 from pathlib import Path
 import urllib.request
-import json
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -17,7 +18,9 @@ def clamp_0_100(value: float) -> float:
     return max(0.0, min(100.0, float(value)))
 
 
-def temperature_score(temp_c: float, safe_max_c: float = 25.0, penalty_per_c: float = 4.0) -> float:
+def temperature_score(
+    temp_c: float, safe_max_c: float = 25.0, penalty_per_c: float = 4.0
+) -> float:
     if temp_c <= safe_max_c:
         return 100.0
     return clamp_0_100(100.0 - (temp_c - safe_max_c) * penalty_per_c)
@@ -27,9 +30,7 @@ def score_village(water_pct: float, soil_pct: float, temp_c: float) -> dict:
     water_s = clamp_0_100(water_pct)
     soil_s = clamp_0_100(soil_pct)
     temp_s = temperature_score(temp_c)
-
     total_score = round(0.40 * water_s + 0.40 * soil_s + 0.20 * temp_s)
-
     if total_score >= 70:
         tier = "Green"
         action = "Pump OFF (Routine monitoring)"
@@ -45,7 +46,6 @@ def score_village(water_pct: float, soil_pct: float, temp_c: float) -> dict:
         action = "Buzzer + Stop Normal Watering"
         notify = "Red LED + Buzzer | SMS + Punjabi Voice Alert | Offline Radio Relay"
         status = "ਪਾਣੀ ਦੀ ਕਮੀ ਦਾ ਖ਼ਤਰਾ ਹੈ। ਪਾਣੀ ਦੀ ਵਰਤੋਂ ਸੰਭਾਲ ਕੇ ਕਰੋ।"
-
     return {
         "water_score": water_s,
         "soil_score": soil_s,
@@ -58,7 +58,9 @@ def score_village(water_pct: float, soil_pct: float, temp_c: float) -> dict:
     }
 
 
-def log_alert(village: str, tier: str, score: float, alert_type: str, message: str) -> None:
+def log_alert(
+    village: str, tier: str, score: float, alert_type: str, message: str
+) -> None:
     new_row = pd.DataFrame(
         [
             {
@@ -83,9 +85,27 @@ def load_villages() -> pd.DataFrame:
         return pd.read_csv(csv_path)
     return pd.DataFrame(
         [
-            {"village": "Village A", "water_pct": 90, "soil_pct": 85, "temp_c": 24, "mode": "preset"},
-            {"village": "Village B", "water_pct": 50, "soil_pct": 45, "temp_c": 30, "mode": "preset"},
-            {"village": "Village C", "water_pct": 20, "soil_pct": 25, "temp_c": 38, "mode": "preset"},
+            {
+                "village": "Village A",
+                "water_pct": 90,
+                "soil_pct": 85,
+                "temp_c": 24,
+                "mode": "preset",
+            },
+            {
+                "village": "Village B",
+                "water_pct": 50,
+                "soil_pct": 45,
+                "temp_c": 30,
+                "mode": "preset",
+            },
+            {
+                "village": "Village C",
+                "water_pct": 20,
+                "soil_pct": 25,
+                "temp_c": 38,
+                "mode": "preset",
+            },
         ]
     )
 
@@ -100,17 +120,23 @@ def highlight_tier(row):
 
 
 def get_latest_value(df: pd.DataFrame):
-    num_cols = [c for c in df.select_dtypes(include="number").columns if c.lower() not in ("year", "yr", "id")]
+    num_cols = [
+        c
+        for c in df.select_dtypes(include="number").columns
+        if c.lower() not in ("year", "yr", "id")
+    ]
     if not num_cols:
         num_cols = df.select_dtypes(include="number").columns.tolist()
     if not num_cols:
         return None, None
     col = num_cols[-1]
     val = df[col].dropna().iloc[-1] if not df[col].dropna().empty else None
-    return col, val 
+    return col, val
 
 
-def plot_full_csv(df: pd.DataFrame, chart_type: str = "line", height: int = 450) -> None:
+def plot_full_csv(
+    df: pd.DataFrame, chart_type: str = "line", height: int = 450
+) -> None:
     plot_df = df.copy()
     num_cols = plot_df.select_dtypes(include="number").columns.tolist()
     if not num_cols:
@@ -118,17 +144,72 @@ def plot_full_csv(df: pd.DataFrame, chart_type: str = "line", height: int = 450)
         return
 
     non_num_cols = [c for c in plot_df.columns if c not in num_cols]
-    if non_num_cols:
-        plot_df = plot_df.set_index(non_num_cols[0])
+    index_col = non_num_cols[0] if non_num_cols else None
 
     plot_cols = [c for c in num_cols if c.lower() not in ("year", "yr", "id")]
     if not plot_cols:
         plot_cols = num_cols
 
     if chart_type == "bar":
-        st.bar_chart(plot_df[plot_cols], height=height, use_container_width=True)
+        indexed = plot_df.set_index(index_col) if index_col else plot_df
+        st.bar_chart(indexed[plot_cols], height=height, use_container_width=True)
+        return
+
+    if index_col:
+        melted = plot_df.melt(
+            id_vars=[index_col],
+            value_vars=plot_cols,
+            var_name="series",
+            value_name="value",
+        ).dropna(subset=["value"])
+        x_enc = alt.X(
+            f"{index_col}:N", title=index_col, axis=alt.Axis(labelAngle=-45)
+        )
     else:
-        st.line_chart(plot_df[plot_cols], height=height, use_container_width=True)
+        plot_df = plot_df.reset_index().rename(columns={"index": "row_idx"})
+        melted = plot_df.melt(
+            id_vars=["row_idx"],
+            value_vars=plot_cols,
+            var_name="series",
+            value_name="value",
+        ).dropna(subset=["value"])
+        x_enc = alt.X("row_idx:Q", title="Index")
+
+    base_line = (
+        alt.Chart(melted)
+        .mark_line(strokeWidth=2)
+        .encode(
+            x=x_enc,
+            y=alt.Y("value:Q", title="RONI / Index"),
+            color=alt.Color("series:N", legend=alt.Legend(title="Series")),
+            tooltip=list(melted.columns),
+        )
+    )
+
+    thresholds = pd.DataFrame(
+        {"y": [0.5, -0.5], "label": ["El Niño (+0.5)", "La Niña (-0.5)"]}
+    )
+
+    ref_lines = (
+        alt.Chart(thresholds)
+        .mark_rule(strokeDash=[6, 4], strokeWidth=2)
+        .encode(
+            y="y:Q",
+            color=alt.Color(
+                "label:N",
+                scale=alt.Scale(
+                    domain=["El Niño (+0.5)", "La Niña (-0.5)"],
+                    range=["#e11d48", "#2563eb"],
+                ),
+                legend=alt.Legend(title="Thresholds"),
+            ),
+        )
+    )
+
+    st.altair_chart(
+        (base_line + ref_lines).properties(height=height).interactive(),
+        use_container_width=True,
+    )
 
 
 @st.cache_data(ttl=600)
@@ -155,23 +236,36 @@ log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
 ludhiana_weather, weather_err = fetch_ludhiana_weather()
 
 st.title("🌍 EL-SHIELD: 5-Stage Climate & Village Alert System")
-st.caption("Serial View: Stage 1 (NOAA) → Stage 2 (Weather & Sensors) → Stage 3 (Dashboard & Live Ludhiana Weather) → Stage 4 (Water Action) → Stage 5 (Alerts & Relay)")
+st.caption(
+    "Serial View: Stage 1 (NOAA) → Stage 2 (Weather & Sensors) → Stage 3 (Dashboard & Live Ludhiana Weather) → Stage 4 (Water Action) → Stage 5 (Alerts & Relay)"
+)
 
 df = load_villages()
 
 # Sidebar Controls
 st.sidebar.header("Stage 2 & 3: Village B Live Demo")
-st.sidebar.caption("Sliders simulate Arduino Uno USB (`pyserial`) readings: Soil, DHT22 Temp & Water Level.")
+st.sidebar.caption(
+    "Sliders simulate Arduino Uno USB (`pyserial`) readings: Soil, DHT22 Temp & Water Level."
+)
 b_water = st.sidebar.slider("Village B Water % (40%)", 0, 100, 50)
 b_soil = st.sidebar.slider("Village B Soil % (40%)", 0, 100, 45)
 b_temp = st.sidebar.slider("Village B Temp °C / DHT22 (20%)", 10, 50, 30)
+
 mask = df["village"] == "Village B"
-df.loc[mask, ["water_pct", "soil_pct", "temp_c", "mode"]] = [b_water, b_soil, b_temp, "live (USB/demo)"]
+df.loc[mask, ["water_pct", "soil_pct", "temp_c", "mode"]] = [
+    b_water,
+    b_soil,
+    b_temp,
+    "live (USB/demo)",
+]
 
 st.sidebar.divider()
 st.sidebar.subheader("Separate Checks (Not in 0–100 Score)")
 rain_status = st.sidebar.radio("Rain Sensor (Live Check)", ["Dry", "Raining"])
-el_nino = st.sidebar.selectbox("El Niño Seasonal Outlook (RONI / Niño 3.4 / SOI)", ["Normal", "Watch", "El Niño Alert"])
+el_nino = st.sidebar.selectbox(
+    "El Niño Seasonal Outlook (RONI / Niño 3.4 / SOI)",
+    ["Normal", "Watch", "El Niño Alert"],
+)
 
 # Score all villages
 scored_rows = []
@@ -191,12 +285,15 @@ for _, row in df.iterrows():
             "punjabi_alert": res["status"],
         }
     )
+
 result_df = pd.DataFrame(scored_rows)
 b_row = result_df[result_df["village"] == "Village B"].iloc[0]
 
 # Sidebar Alert Buttons
 st.sidebar.divider()
-selected_village = st.sidebar.selectbox("Select village to test", df["village"].tolist())
+selected_village = st.sidebar.selectbox(
+    "Select village to test", df["village"].tolist()
+)
 if st.sidebar.button("Test Red Alert"):
     msg = "ਪਾਣੀ ਦੀ ਕਮੀ ਦਾ ਖ਼ਤਰਾ ਹੈ। ਪਾਣੀ ਦੀ ਵਰਤੋਂ ਸੰਭਾਲ ਕੇ ਕਰੋ।"
     st.error(f"TEST ALERT ({selected_village}): {msg}")
@@ -209,7 +306,9 @@ if st.sidebar.button("Save Red Alerts to Log"):
         st.sidebar.info("No villages are currently in Red.")
     else:
         for _, r in red_rows.iterrows():
-            log_alert(r["village"], r["tier"], r["score"], r["mode"].upper(), r["punjabi_alert"])
+            log_alert(
+                r["village"], r["tier"], r["score"], r["mode"].upper(), r["punjabi_alert"]
+            )
         st.sidebar.success(f"Saved {len(red_rows)} Red alert(s) to alerts_log.csv")
         log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
 
@@ -219,23 +318,45 @@ m1, m2, m3, m4, m5 = st.columns(5)
 with m1:
     if roni_df is not None:
         r_col, r_val = get_latest_value(roni_df)
-        st.metric("Stage 1: NOAA RONI", f"{r_val}" if r_val is not None else "Loaded", f"{len(roni_df)} rows ({r_col})")
+        st.metric(
+            "Stage 1: NOAA RONI",
+            f"{r_val}" if r_val is not None else "Loaded",
+            f"{len(roni_df)} rows ({r_col})",
+        )
     else:
         st.metric("Stage 1: NOAA RONI", "Missing", "Check roni_noaa.csv")
 with m2:
     if rain_df is not None:
         rn_col, rn_val = get_latest_value(rain_df)
-        st.metric("Stage 2: Ludhiana Rain", f"{rn_val}" if rn_val is not None else "Loaded", f"Sensor: {rain_status}")
+        st.metric(
+            "Stage 2: Ludhiana Rain",
+            f"{rn_val}" if rn_val is not None else "Loaded",
+            f"Sensor: {rain_status}",
+        )
     else:
         st.metric("Stage 2: Ludhiana Rain", rain_status, "Live Sensor")
 with m3:
     if ludhiana_weather:
-        st.metric("Stage 3: Ludhiana Temp", f"{ludhiana_weather.get('temperature_2m')} °C", f"Score: {b_row['score']}/100")
+        st.metric(
+            "Stage 3: Ludhiana Temp",
+            f"{ludhiana_weather.get('temperature_2m')} °C",
+            f"Score: {b_row['score']}/100",
+        )
     else:
-        st.metric("Stage 3: Village B Score", f"{b_row['score']} / 100", f"Tier: {b_row['tier']}")
+        st.metric(
+            "Stage 3: Village B Score", f"{b_row['score']} / 100", f"Tier: {b_row['tier']}"
+        )
 with m4:
-    short_action = "Pump OFF" if b_row["tier"] == "Green" else ("Timed Drip" if b_row["tier"] == "Yellow" else "Stop Watering")
-    st.metric("Stage 4: Water Action", short_action, f"W:{b_water}% S:{b_soil}% T:{b_temp}°C")
+    short_action = (
+        "Pump OFF"
+        if b_row["tier"] == "Green"
+        else ("Timed Drip" if b_row["tier"] == "Yellow" else "Stop Watering")
+    )
+    st.metric(
+        "Stage 4: Water Action",
+        short_action,
+        f"W:{b_water}% S:{b_soil}% T:{b_temp}°C",
+    )
 with m5:
     alert_count = len(log_df) if log_df is not None else 0
     st.metric("Stage 5: Alerts Logged", f"{alert_count}", "Hub 4G + Offline Relay")
@@ -253,85 +374,5 @@ if roni_df is not None:
     with st.expander("View latest NOAA RONI data rows"):
         st.dataframe(roni_df.tail(15), use_container_width=True)
 else:
-    st.warning("`roni_noaa.csv` not found in repository.")
-
-st.divider()
-
-# ==========================================================
-# STAGE 2: WEATHER & FIELD SENSORS
-# ==========================================================
-st.header("Stage 2: Weather (IMD + Open-Meteo Ludhiana) & Field Sensors")
-s2_col1, s2_col2, s2_col3, s2_col4 = st.columns(4)
-s2_col1.metric("Stored Water (40%)", f"{b_water}%")
-s2_col2.metric("Soil Moisture (40%)", f"{b_soil}%")
-s2_col3.metric("Temp / DHT22 (20%)", f"{b_temp} °C")
-s2_col4.metric("Rain Sensor (Separate)", rain_status)
-
-if rain_df is not None:
-    st.caption(f"Full historical graph showing ALL {len(rain_df)} rows from `ludhiana_monthly_rainfall.csv`")
-    plot_full_csv(rain_df, chart_type="bar", height=400)
-    with st.expander("View latest Ludhiana rainfall data rows"):
-        st.dataframe(rain_df.tail(15), use_container_width=True)
-else:
-    st.warning("`ludhiana_monthly_rainfall.csv` not found in repository.")
-
-st.divider()
-
-# ==========================================================
-# STAGE 3: 1-PAGE DASHBOARD + LIVE LUDHIANA CITY WEATHER
-# ==========================================================
-st.header("Stage 3: 1-Page Streamlit Dashboard & Live Ludhiana City Weather")
-
-st.subheader("Live Weather — Ludhiana, Punjab (Open-Meteo)")
-if ludhiana_weather:
-    w1, w2, w3, w4 = st.columns(4)
-    w1.metric("Temperature", f"{ludhiana_weather.get('temperature_2m')} °C")
-    w2.metric("Humidity", f"{ludhiana_weather.get('relative_humidity_2m')} %")
-    w3.metric("Precipitation (Rain)", f"{ludhiana_weather.get('precipitation')} mm")
-    w4.metric("Wind Speed", f"{ludhiana_weather.get('wind_speed_10m')} km/h")
-    st.caption(f"Updated at: {ludhiana_weather.get('time')} IST  |  Coordinates: 30.9010°N, 75.8573°E")
-else:
-    st.warning(f"Live Ludhiana weather unavailable offline ({weather_err}). Local sensor values are still active.")
-
-st.subheader("Village Preparedness Table (USB/`pyserial` Ready + Simulated Villages)")
-styled_df = result_df.style.apply(highlight_tier, axis=1)
-st.dataframe(styled_df, use_container_width=True)
-
-st.markdown("**Village Preparedness Score Graph (0–100)**")
-st.bar_chart(result_df.set_index("village")["score"], height=320, use_container_width=True)
-
-st.divider()
-
-# ==========================================================
-# STAGE 4: SMART WATER-SAVING ACTION
-# ==========================================================
-st.header("Stage 4: Smart Water-Saving Action & 16×2 LCD Preview")
-st.code(
-    f"16x2 LCD PREVIEW (Village B) |  SCORE: {b_row['score']}/100  [{b_row['tier'].upper()}]  |  {b_row['stage_4_action']}",
-    language="text",
-)
-a1, a2, a3 = st.columns(3)
-a1.success("**GREEN (70–100):** Pump OFF — Routine monitoring")
-a2.warning("**YELLOW (40–69):** Timed Drip — Save water")
-a3.error("**RED (0–39):** Buzzer + Stop Normal Watering")
-
-st.divider()
-
-# ==========================================================
-# STAGE 5: COMMUNITY NOTIFICATION & OFFLINE RELAY
-# ==========================================================
-st.header("Stage 5: Community Notification, Punjabi Alerts & Offline Relay")
-st.info("📡 **Network Architecture:** 1 Hub Village (Internet / 4G) → Nearby Villages alerted offline via local radio relay.")
-if b_row["tier"] == "Green":
-    st.success(f"**Village B Status ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}")
-elif b_row["tier"] == "Yellow":
-    st.warning(f"**Village B Alert ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}")
-else:
-    st.error(f"**Village B Alert ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}")
-
-st.subheader("Offline Alert Log (`alerts_log.csv`)")
-if log_df is not None:
-    st.dataframe(log_df.iloc[::-1], use_container_width=True)
-else:
-    st.caption("No alerts logged yet. Click 'Test Red Alert' or 'Save Red Alerts to Log' in the sidebar.")
-    
+    st.warning("`roni_noaa.csv` not found in repository
+               
