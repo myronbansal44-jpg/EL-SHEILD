@@ -374,5 +374,8 @@ if roni_df is not None:
     with st.expander("View latest NOAA RONI data rows"):
         st.dataframe(roni_df.tail(15), use_container_width=True)
 else:
-    st.warning("`roni_noaa.csv` not found in repository
+    st.warning("`roni_noaa.csv` not found in repository.")
+
+st.divider()
+
                
