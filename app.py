@@ -119,97 +119,153 @@ def highlight_tier(row):
         return ["background-color: #f8d7da; color: #721c24"] * len(row)
 
 
+def _detect_date_col(df: pd.DataFrame):
+    for c in df.columns:
+        cl = c.strip().lower()
+        if any(k in cl for k in ("date", "time", "month", "period", "ym")):
+            parsed = pd.to_datetime(df[c], errors="coerce")
+            if parsed.notna().sum() >= max(3, int(0.5 * len(df))):
+                return c, parsed
+    return None, None
+
+
+def _coerce_numeric_cols(df: pd.DataFrame, date_col: str | None) -> list[str]:
+    num_cols = []
+    for c in df.columns:
+        if c == date_col:
+            continue
+        cl = c.strip().lower()
+        if cl in ("year", "yr", "id", "index", "date", "month"):
+            continue
+        if pd.api.types.is_numeric_dtype(df[c]):
+            num_cols.append(c)
+        else:
+            coerced = pd.to_numeric(
+                df[c].astype(str).str.strip().replace({"": None, "NA": None, "nan": None}),
+                errors="coerce",
+            )
+            if coerced.notna().sum() >= max(3, int(0.3 * len(df))):
+                df[c] = coerced
+                num_cols.append(c)
+    return num_cols
+
+
 def get_latest_value(df: pd.DataFrame):
-    num_cols = [
-        c
-        for c in df.select_dtypes(include="number").columns
-        if c.lower() not in ("year", "yr", "id")
-    ]
+    work = df.copy()
+    date_col, _ = _detect_date_col(work)
+    num_cols = _coerce_numeric_cols(work, date_col)
     if not num_cols:
-        num_cols = df.select_dtypes(include="number").columns.tolist()
+        num_cols = work.select_dtypes(include="number").columns.tolist()
     if not num_cols:
         return None, None
     col = num_cols[-1]
-    val = df[col].dropna().iloc[-1] if not df[col].dropna().empty else None
+    series = work[col].dropna()
+    val = round(float(series.iloc[-1]), 3) if not series.empty else None
     return col, val
 
 
 def plot_full_csv(
-    df: pd.DataFrame, chart_type: str = "line", height: int = 450
+    df: pd.DataFrame,
+    chart_type: str = "line",
+    height: int = 450,
+    show_enso_thresholds: bool = False,
 ) -> None:
     plot_df = df.copy()
-    num_cols = plot_df.select_dtypes(include="number").columns.tolist()
+    date_col, parsed_dates = _detect_date_col(plot_df)
+    num_cols = _coerce_numeric_cols(plot_df, date_col)
+
     if not num_cols:
         st.caption("No numeric columns found to graph.")
         return
 
-    non_num_cols = [c for c in plot_df.columns if c not in num_cols]
-    index_col = non_num_cols[0] if non_num_cols else None
-
-    plot_cols = [c for c in num_cols if c.lower() not in ("year", "yr", "id")]
-    if not plot_cols:
-        plot_cols = num_cols
+    if date_col is not None:
+        plot_df["_x_dt"] = parsed_dates
+        plot_df = plot_df.dropna(subset=["_x_dt"]).sort_values("_x_dt")
+        x_col = "_x_dt"
+        x_type = "T"
+        x_title = date_col
+    else:
+        non_num_cols = [c for c in plot_df.columns if c not in num_cols]
+        if non_num_cols:
+            x_col = non_num_cols[0]
+            x_type = "N"
+            x_title = x_col
+        else:
+            plot_df = plot_df.reset_index().rename(columns={"index": "row_idx"})
+            x_col = "row_idx"
+            x_type = "Q"
+            x_title = "Index"
 
     if chart_type == "bar":
-        indexed = plot_df.set_index(index_col) if index_col else plot_df
-        st.bar_chart(indexed[plot_cols], height=height, use_container_width=True)
+        indexed = plot_df.set_index(x_col)
+        st.bar_chart(indexed[num_cols], height=height, use_container_width=True)
         return
 
-    if index_col:
-        melted = plot_df.melt(
-            id_vars=[index_col],
-            value_vars=plot_cols,
-            var_name="series",
-            value_name="value",
-        ).dropna(subset=["value"])
-        x_enc = alt.X(
-            f"{index_col}:N", title=index_col, axis=alt.Axis(labelAngle=-45)
+    melted = plot_df.melt(
+        id_vars=[x_col],
+        value_vars=num_cols,
+        var_name="series",
+        value_name="value",
+    )
+    melted["value"] = pd.to_numeric(melted["value"], errors="coerce")
+    melted = melted.dropna(subset=["value"])
+
+    if melted.empty:
+        st.caption("No valid numeric values to plot.")
+        return
+
+    # Filter out extreme sentinel codes (e.g., -99.99) if present while keeping ENSO range
+    if show_enso_thresholds:
+        valid_mask = melted["value"].between(-10.0, 10.0)
+        if valid_mask.any():
+            melted = melted[valid_mask]
+
+    try:
+        x_axis = alt.Axis(labelAngle=-45, format="%Y-%m") if x_type == "T" else alt.Axis(labelAngle=-45)
+        base_line = (
+            alt.Chart(melted)
+            .mark_line(strokeWidth=2)
+            .encode(
+                x=alt.X(f"{x_col}:{x_type}", title=x_title, axis=x_axis),
+                y=alt.Y("value:Q", title="RONI / Index", scale=alt.Scale(zero=False)),
+                color=alt.Color("series:N", legend=alt.Legend(title="Series")),
+                tooltip=[
+                    alt.Tooltip(f"{x_col}:{x_type}", title=x_title),
+                    alt.Tooltip("series:N", title="Series"),
+                    alt.Tooltip("value:Q", title="Value", format=".2f"),
+                ],
+            )
         )
-    else:
-        plot_df = plot_df.reset_index().rename(columns={"index": "row_idx"})
-        melted = plot_df.melt(
-            id_vars=["row_idx"],
-            value_vars=plot_cols,
-            var_name="series",
-            value_name="value",
-        ).dropna(subset=["value"])
-        x_enc = alt.X("row_idx:Q", title="Index")
 
-    base_line = (
-        alt.Chart(melted)
-        .mark_line(strokeWidth=2)
-        .encode(
-            x=x_enc,
-            y=alt.Y("value:Q", title="RONI / Index"),
-            color=alt.Color("series:N", legend=alt.Legend(title="Series")),
-            tooltip=list(melted.columns),
+        chart = base_line
+        if show_enso_thresholds:
+            thresholds = pd.DataFrame(
+                {"y": [0.5, -0.5], "label": ["El Niño (+0.5)", "La Niña (-0.5)"]}
+            )
+            ref_lines = (
+                alt.Chart(thresholds)
+                .mark_rule(strokeDash=[6, 4], strokeWidth=2)
+                .encode(
+                    y="y:Q",
+                    color=alt.Color(
+                        "label:N",
+                        scale=alt.Scale(
+                            domain=["El Niño (+0.5)", "La Niña (-0.5)"],
+                            range=["#e11d48", "#2563eb"],
+                        ),
+                        legend=alt.Legend(title="Thresholds"),
+                    ),
+                )
+            )
+            chart = base_line + ref_lines
+
+        st.altair_chart(
+            chart.properties(height=height).interactive(),
+            use_container_width=True,
         )
-    )
-
-    thresholds = pd.DataFrame(
-        {"y": [0.5, -0.5], "label": ["El Niño (+0.5)", "La Niña (-0.5)"]}
-    )
-
-    ref_lines = (
-        alt.Chart(thresholds)
-        .mark_rule(strokeDash=[6, 4], strokeWidth=2)
-        .encode(
-            y="y:Q",
-            color=alt.Color(
-                "label:N",
-                scale=alt.Scale(
-                    domain=["El Niño (+0.5)", "La Niña (-0.5)"],
-                    range=["#e11d48", "#2563eb"],
-                ),
-                legend=alt.Legend(title="Thresholds"),
-            ),
-        )
-    )
-
-    st.altair_chart(
-        (base_line + ref_lines).properties(height=height).interactive(),
-        use_container_width=True,
-    )
+    except Exception:
+        fallback = melted.pivot_table(index=x_col, columns="series", values="value")
+        st.line_chart(fallback, height=height, use_container_width=True)
 
 
 @st.cache_data(ttl=600)
@@ -370,7 +426,9 @@ st.header("Stage 1: Global Climate Data — NOAA CSV (Niño 3.4, RONI, SOI)")
 st.info(f"🌍 **Seasonal Outlook (Separate Input):** {el_nino}")
 if roni_df is not None:
     st.caption(f"Full timeline graph showing ALL {len(roni_df)} rows from `roni_noaa.csv`")
-    plot_full_csv(roni_df, chart_type="line", height=450)
+    plot_full_csv(
+        roni_df, chart_type="line", height=450, show_enso_thresholds=True
+    )
     with st.expander("View latest NOAA RONI data rows"):
         st.dataframe(roni_df.tail(15), use_container_width=True)
 else:
