@@ -144,7 +144,9 @@ def _coerce_numeric_cols(df: pd.DataFrame, date_col: str | None) -> list[str]:
                 df[c]
                 .astype(str)
                 .str.strip()
-                .replace({"": None, "NA": None, "nan": None, "None": None, "-99.99": None}),
+                .replace(
+                    {"": None, "NA": None, "nan": None, "None": None, "-99.99": None}
+                ),
                 errors="coerce",
             )
             if coerced.notna().sum() >= max(3, int(0.3 * len(df))):
@@ -172,6 +174,7 @@ def plot_full_csv(
     chart_type: str = "line",
     height: int = 450,
     show_enso_thresholds: bool = False,
+    wide_scroll: bool = False,
 ) -> None:
     plot_df = df.copy()
     date_col, parsed_dates = _detect_date_col(plot_df)
@@ -194,9 +197,53 @@ def plot_full_csv(
             x_col, x_type, x_title = "row_idx", "Q", "Index"
 
     if chart_type == "bar":
-        st.bar_chart(
-            plot_df.set_index(x_col)[num_cols], height=height, use_container_width=True
+        melted_bar = plot_df.melt(
+            id_vars=[x_col],
+            value_vars=num_cols,
+            var_name="series",
+            value_name="value",
         )
+        melted_bar["value"] = pd.to_numeric(melted_bar["value"], errors="coerce")
+        melted_bar = melted_bar.dropna(subset=["value"])
+
+        if melted_bar.empty:
+            st.caption("No valid numeric values to plot.")
+            return
+
+        x_axis = (
+            alt.Axis(labelAngle=-45, format="%Y-%m")
+            if x_type == "T"
+            else alt.Axis(labelAngle=-45)
+        )
+        bar_chart = (
+            alt.Chart(melted_bar)
+            .mark_bar()
+            .encode(
+                x=alt.X(f"{x_col}:{x_type}", title=x_title, axis=x_axis),
+                y=alt.Y("value:Q", title="Rainfall"),
+                color=alt.Color("series:N", title="Series"),
+                tooltip=[
+                    alt.Tooltip(f"{x_col}:{x_type}", title=x_title),
+                    alt.Tooltip("series:N", title="Series"),
+                    alt.Tooltip("value:Q", title="Value", format=".2f"),
+                ],
+            )
+            .interactive()
+        )
+
+        if wide_scroll:
+            chart_width = max(1200, len(plot_df) * 14)
+            st.markdown('<div style="overflow-x:auto;">', unsafe_allow_html=True)
+            st.altair_chart(
+                bar_chart.properties(width=chart_width, height=height),
+                use_container_width=False,
+            )
+            st.markdown("</div>", unsafe_allow_html=True)
+        else:
+            st.altair_chart(
+                bar_chart.properties(width="container", height=height),
+                use_container_width=True,
+            )
         return
 
     melted = plot_df.melt(
@@ -217,22 +264,35 @@ def plot_full_csv(
         st.caption("No valid numeric values to plot.")
         return
 
-    # Use ISO strings for temporal X so Vega-Lite never drops the line on mixed-type layers
     if x_type == "T":
         melted["_x_plot"] = pd.to_datetime(melted[x_col]).dt.strftime("%Y-%m-%d")
         x_plot_col = "_x_plot"
+        tick_vals = (
+            melted[x_plot_col]
+            .iloc[:: max(1, len(melted) // 14)]
+            .tolist()
+        )
         x_enc = alt.X(
             f"{x_plot_col}:O",
             title=x_title,
-            axis=alt.Axis(labelAngle=-45, values=melted[x_plot_col].iloc[:: max(1, len(melted) // 14)].tolist()),
+            axis=alt.Axis(labelAngle=-45, values=tick_vals),
         )
     else:
         x_plot_col = x_col
-        x_enc = alt.X(f"{x_plot_col}:{x_type}", title=x_title, axis=alt.Axis(labelAngle=-45))
+        x_enc = alt.X(
+            f"{x_plot_col}:{x_type}", title=x_title, axis=alt.Axis(labelAngle=-45)
+        )
 
     melted["legend_label"] = melted["series"].apply(lambda s: f"RONI ({s})")
 
     try:
+        series_labels = melted["legend_label"].unique().tolist()
+        domain = [*series_labels, "El Niño (+0.5)", "La Niña (-0.5)"]
+        palette = ["#111827", "#0f766e", "#7c3aed", "#e11d48", "#2563eb"][
+            : len(domain)
+        ]
+        color_scale = alt.Scale(domain=domain, range=palette)
+
         roni_line = (
             alt.Chart(melted)
             .mark_line(strokeWidth=2.4)
@@ -242,24 +302,14 @@ def plot_full_csv(
                 detail="series:N",
                 color=alt.Color(
                     "legend_label:N",
-                    scale=alt.Scale(
-                        domain=[
-                            *melted["legend_label"].unique().tolist(),
-                            "El Niño (+0.5)",
-                            "La Niña (-0.5)",
-                        ],
-                        range=[
-                            "#111827",
-                            "#0f766e",
-                            "#7c3aed",
-                            "#e11d48",
-                            "#2563eb",
-                        ][: len(melted["legend_label"].unique()) + 2],
-                    ),
+                    scale=color_scale,
                     legend=alt.Legend(title="Series & Thresholds"),
                 ),
                 tooltip=[
-                    alt.Tooltip(f"{x_plot_col}:O" if x_type == "T" else f"{x_plot_col}:{x_type}", title=x_title),
+                    alt.Tooltip(
+                        f"{x_plot_col}:O" if x_type == "T" else f"{x_plot_col}:{x_type}",
+                        title=x_title,
+                    ),
                     alt.Tooltip("series:N", title="Series"),
                     alt.Tooltip("value:Q", title="Value", format=".2f"),
                 ],
@@ -282,20 +332,7 @@ def plot_full_csv(
                     y="y:Q",
                     color=alt.Color(
                         "legend_label:N",
-                        scale=alt.Scale(
-                            domain=[
-                                *melted["legend_label"].unique().tolist(),
-                                "El Niño (+0.5)",
-                                "La Niña (-0.5)",
-                            ],
-                            range=[
-                                "#111827",
-                                "#0f766e",
-                                "#7c3aed",
-                                "#e11d48",
-                                "#2563eb",
-                            ][: len(melted["legend_label"].unique()) + 2],
-                        ),
+                        scale=color_scale,
                         legend=alt.Legend(title="Series & Thresholds"),
                     ),
                 )
@@ -406,7 +443,11 @@ if st.sidebar.button("Save Red Alerts to Log"):
     else:
         for _, r in red_rows.iterrows():
             log_alert(
-                r["village"], r["tier"], r["score"], r["mode"].upper(), r["punjabi_alert"]
+                r["village"],
+                r["tier"],
+                r["score"],
+                r["mode"].upper(),
+                r["punjabi_alert"],
             )
         st.sidebar.success(f"Saved {len(red_rows)} Red alert(s) to alerts_log.csv")
         log_df = pd.read_csv(LOG_PATH) if LOG_PATH.exists() else None
@@ -443,7 +484,9 @@ with m3:
         )
     else:
         st.metric(
-            "Stage 3: Village B Score", f"{b_row['score']} / 100", f"Tier: {b_row['tier']}"
+            "Stage 3: Village B Score",
+            f"{b_row['score']} / 100",
+            f"Tier: {b_row['tier']}",
         )
 with m4:
     short_action = (
@@ -482,7 +525,7 @@ st.divider()
 # ==========================================================
 # STAGE 2: WEATHER & FIELD SENSORS
 # ==========================================================
-st.header("Stage 2: Weather (IMD + Open-Meteo Ludhiana) & Field Sensors")
+st.header("🌍 Stage 2: Weather (IMD + Open-Meteo Ludhiana) & Field Sensors")
 s2_col1, s2_col2, s2_col3, s2_col4 = st.columns(4)
 s2_col1.metric("Stored Water (40%)", f"{b_water}%")
 s2_col2.metric("Soil Moisture (40%)", f"{b_soil}%")
@@ -492,7 +535,12 @@ if rain_df is not None:
     st.caption(
         f"Full historical graph showing ALL {len(rain_df)} rows from `ludhiana_monthly_rainfall.csv`"
     )
-    plot_full_csv(rain_df, chart_type="bar", height=400)
+    wide_rain_scroll = st.checkbox(
+        "Wide horizontal scroll for Stage 2 rainfall graph", value=False
+    )
+    plot_full_csv(
+        rain_df, chart_type="bar", height=500, wide_scroll=wide_rain_scroll
+    )
     with st.expander("View latest Ludhiana rainfall data rows"):
         st.dataframe(rain_df.tail(15), use_container_width=True)
 else:
@@ -503,7 +551,7 @@ st.divider()
 # ==========================================================
 # STAGE 3: 1-PAGE DASHBOARD + LIVE LUDHIANA CITY WEATHER
 # ==========================================================
-st.header("Stage 3: 1-Page Streamlit Dashboard & Live Ludhiana City Weather")
+st.header("🌍 Stage 3: 1-Page Streamlit Dashboard & Live Ludhiana City Weather")
 st.subheader("Live Weather — Ludhiana, Punjab (Open-Meteo)")
 if ludhiana_weather:
     w1, w2, w3, w4 = st.columns(4)
@@ -524,14 +572,16 @@ styled_df = result_df.style.apply(highlight_tier, axis=1)
 st.dataframe(styled_df, use_container_width=True)
 
 st.markdown("**Village Preparedness Score Graph (0–100)**")
-st.bar_chart(result_df.set_index("village")["score"], height=320, use_container_width=True)
+st.bar_chart(
+    result_df.set_index("village")["score"], height=320, use_container_width=True
+)
 
 st.divider()
 
 # ==========================================================
 # STAGE 4: SMART WATER-SAVING ACTION
 # ==========================================================
-st.header("Stage 4: Smart Water-Saving Action & 16×2 LCD Preview")
+st.header("🌍 Stage 4: Smart Water-Saving Action & 16×2 LCD Preview")
 st.code(
     f"16x2 LCD PREVIEW (Village B) |  SCORE: {b_row['score']}/100  [{b_row['tier'].upper()}]  |  {b_row['stage_4_action']}",
     language="text",
@@ -546,7 +596,7 @@ st.divider()
 # ==========================================================
 # STAGE 5: COMMUNITY NOTIFICATION & OFFLINE RELAY
 # ==========================================================
-st.header("Stage 5: Community Notification, Punjabi Alerts & Offline Relay")
+st.header("🌍 Stage 5: Community Notification, Punjabi Alerts & Offline Relay")
 st.info(
     "📡 **Network Architecture:** 1 Hub Village (Internet / 4G) → Nearby Villages alerted offline via local radio relay."
 )
