@@ -552,28 +552,56 @@ st.divider()
 # STAGE 3: 1-PAGE DASHBOARD + LIVE LUDHIANA CITY WEATHER
 # ==========================================================
 st.header("🌍 Stage 3: 1-Page Streamlit Dashboard & Live Ludhiana City Weather")
+
 st.subheader("Live Weather — Ludhiana, Punjab (Open-Meteo)")
 if ludhiana_weather:
-    w1, w2, w3, w4 = st.columns(4)
-    w1.metric("Temperature", f"{ludhiana_weather.get('temperature_2m')} °C")
-    w2.metric("Humidity", f"{ludhiana_weather.get('relative_humidity_2m')} %")
-    w3.metric("Precipitation (Rain)", f"{ludhiana_weather.get('precipitation')} mm")
-    w4.metric("Wind Speed", f"{ludhiana_weather.get('wind_speed_10m')} km/h")
-    st.caption(
-        f"Updated at: {ludhiana_weather.get('time')} IST  |  Coordinates: 30.9010°N, 75.8573°E"
-    )
+  w1, w2, w3, w4 = st.columns(4)
+  w1.metric("Temperature", f"{ludhiana_weather.get('temperature_2m')} °C")
+  w2.metric("Humidity", f"{ludhiana_weather.get('relative_humidity_2m')} %")
+  w3.metric("Precipitation (Rain)", f"{ludhiana_weather.get('precipitation')} mm")
+  w4.metric("Wind Speed", f"{ludhiana_weather.get('wind_speed_10m')} km/h")
+  st.caption(
+      f"Updated at: {ludhiana_weather.get('time')} IST  |  Coordinates:"
+      " 30.9010°N, 75.8573°E"
+  )
 else:
-    st.warning(
-        f"Live Ludhiana weather unavailable offline ({weather_err}). Local sensor values are still active."
-    )
+  st.warning(
+      f"Live Ludhiana weather unavailable offline ({weather_err}). Local"
+      " sensor values are still active."
+  )
 
-st.subheader("Village Preparedness Table (USB/`pyserial` Ready + Simulated Villages)")
-styled_df = result_df.style.apply(highlight_tier, axis=1)
-st.dataframe(styled_df, use_container_width=True)
+st.subheader("Village Preparedness Scoring Formula & Ranking (0–100)")
+
+# Show the exact formula used by score_village()
+st.latex(
+    r"\text{Score} = (0.40 \times \text{Stored Water \%}) + (0.40 \times"
+    r" \text{Soil Moisture \%}) + (0.20 \times \text{Temp Score})"
+)
+st.caption(
+    "Temp Score = 100 if Temp ≤ 25°C; decreases by 4 points for every 1°C above"
+    " 25°C (minimum 0)."
+)
+
+# Display the sorted ranking table using your live result_df
+stage3_cols = [
+    "village",
+    "mode",
+    "water_pct",
+    "soil_pct",
+    "temp_c",
+    "score",
+    "tier",
+    "stage_4_action",
+]
+sorted_df = result_df.sort_values("score", ascending=True)
+styled_df = sorted_df[stage3_cols].style.apply(highlight_tier, axis=1)
+st.dataframe(styled_df, use_container_width=True, hide_index=True)
 
 st.markdown("**Village Preparedness Score Graph (0–100)**")
 st.bar_chart(
-    result_df.set_index("village")["score"], height=320, use_container_width=True
+    sorted_df.set_index("village")["score"],
+    height=320,
+    use_container_width=True,
 )
 
 st.divider()
