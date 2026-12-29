@@ -581,17 +581,60 @@ st.divider()
 # ==========================================================
 # STAGE 4: SMART WATER-SAVING ACTION
 # ==========================================================
-st.header("🌍 Stage 4: Smart Water-Saving Action & 16×2 LCD Preview")
-st.code(
-    f"16x2 LCD PREVIEW (Village B) |  SCORE: {b_row['score']}/100  [{b_row['tier'].upper()}]  |  {b_row['stage_4_action']}",
-    language="text",
-)
-a1, a2, a3 = st.columns(3)
-a1.success("**GREEN (70–100):** Pump OFF — Routine monitoring")
-a2.warning("**YELLOW (40–69):** Timed Drip — Save water")
-a3.error("**RED (0–39):** Buzzer + Stop Normal Watering")
+import pandas as pd
+import streamlit as st
 
-st.divider()
+st.subheader("Stage 4: Village Water-Preparedness Scoring")
+
+# 1. Show the formula clearly on the dashboard
+st.latex(
+    r"\text{Score} = (0.40 \times \text{Stored Water \%}) + (0.40 \times \text{Soil Moisture \%}) + (0.20 \times \text{Temp Score})"
+)
+st.caption(
+    "Temp Score = 100 if Temp ≤ 25°C; decreases by 5 points for every 1°C above 25°C (minimum 0)."
+)
+
+
+# 2. Scoring & tier function
+def calculate_score(water_pct: float, soil_pct: float, temp_c: float) -> float:
+    temp_score = max(0.0, 100.0 - max(0.0, temp_c - 25.0) * 5.0)
+    return round(0.40 * water_pct + 0.40 * soil_pct + 0.20 * temp_score, 1)
+
+
+def get_tier(score: float) -> tuple[str, str]:
+    if score >= 70:
+        return "GREEN", "Pump OFF / Routine"
+    elif score >= 40:
+        return "YELLOW", "Timed Drip / Save Water"
+    else:
+        return "RED", "Stop Watering / Shortage Alert"
+
+
+# 3. Village data (replace with your sidebar sliders or live CSV/sensor values)
+villages = [
+    {"Village": "Village A", "Stored Water %": 78, "Soil Moisture %": 65, "Temp °C": 24},
+    {"Village": "Village B", "Stored Water %": 45, "Soil Moisture %": 38, "Temp °C": 30},
+    {"Village": "Village C", "Stored Water %": 25, "Soil Moisture %": 20, "Temp °C": 34},
+]
+
+# 4. Calculate scores & build sorted ranking table
+rows = []
+for v in villages:
+    score = calculate_score(v["Stored Water %"], v["Soil Moisture %"], v["Temp °C"])
+    tier, action = get_tier(score)
+    rows.append({
+        **v,
+        "Score (0–100)": score,
+        "Status": tier,
+        "Recommended Action": action,
+    })
+
+df_scores = pd.DataFrame(rows).sort_values("Score (0–100)", ascending=True)
+
+st.dataframe(df_scores, use_container_width=True, hide_index=True)
+
+# 5. Quick visual bar chart
+st.bar_chart(df_scores.set_index("Village")["Score (0–100)"])
 
 # ==========================================================
 # STAGE 5: COMMUNITY NOTIFICATION & OFFLINE RELAY
