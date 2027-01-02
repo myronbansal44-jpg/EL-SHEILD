@@ -9,23 +9,6 @@ import streamlit as st
 
 st.set_page_config(page_title="EL-SHIELD", page_icon="🌍", layout="wide")
 
-# --- Custom Styling for Compact Cards (Stage 4 Inventions) ---
-st.markdown(
-    """
-    <style>
-    .el-card {
-        padding: 1rem;
-        border-radius: 10px;
-        border: 1px solid #d0d7de;
-        background-color: #f8fafc;
-        margin-bottom: 0.75rem;
-        height: 100%;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
 LOG_PATH = Path("alerts_log.csv")
 RONI_PATH = Path("roni_noaa.csv")
 RAIN_PATH = Path("ludhiana_monthly_rainfall.csv")
@@ -390,7 +373,7 @@ ludhiana_weather, weather_err = fetch_ludhiana_weather()
 
 st.title("🌍 EL-SHIELD: 5-Stage Climate & Village Alert System")
 st.caption(
-    "🌍 Serial View: Stage 1 (NOAA) → Stage 2 (Weather & Sensors) → Stage 3 (Dashboard & Live Ludhiana Weather) → Stage 4 (Water Action & 4 Smart Inventions) → Stage 5 (LoRa Relay, Demand-Shift & Alerts)"
+    "🌍 Serial View: Stage 1 (NOAA) → Stage 2 (Weather & Sensors) → Stage 3 (Dashboard & Live Ludhiana Weather) → Stage 4 (Water Action) → Stage 5 (Alerts & Relay)"
 )
 
 df = load_villages()
@@ -420,14 +403,6 @@ el_nino = st.sidebar.selectbox(
     ["Normal", "Watch", "El Niño Alert"],
 )
 
-st.sidebar.divider()
-st.sidebar.subheader("Stage 4 & 5: Inventions & LoRa Mesh")
-network_online = st.sidebar.toggle("LoRa Mesh Link Online (Stage 5)", value=False)
-village_vote_ration = st.sidebar.slider(
-    "Demand-Shift Poll: Water Saving Target (%)", 0, 50, 20
-)
-show_diagram = st.sidebar.checkbox("Show Architecture Image (if uploaded)", value=False)
-
 # Score all villages
 scored_rows = []
 for _, row in df.iterrows():
@@ -449,63 +424,6 @@ for _, row in df.iterrows():
 
 result_df = pd.DataFrame(scored_rows)
 b_row = result_df[result_df["village"] == "Village B"].iloc[0]
-
-# Map Village B's live tier to the 4 Smart Inventions
-b_tier_upper = b_row["tier"].upper()
-if b_row["tier"] == "Green":
-    valve_mode, flow_lpm = "NORMAL", 24.0
-    crate_h, crate_priority = 48.0, "P3 (Standard Dispatch)"
-    totem_alert, wet_bulb_c = "NORMAL", 24.5
-    base_queued = 0
-elif b_row["tier"] == "Yellow":
-    valve_mode, flow_lpm = "RATIONED (PWM Duty)", 12.4
-    crate_h, crate_priority = 14.5, "P1 (Dispatch First)"
-    totem_alert, wet_bulb_c = "YELLOW ADVISORY", 29.1
-    base_queued = 3
-else:
-    valve_mode, flow_lpm = "RESERVE ONLY", 4.2
-    crate_h, crate_priority = 4.0, "P0 (Urgent Cold Storage)"
-    totem_alert, wet_bulb_c = "RED STROBE + SIREN", 32.4
-    base_queued = 7
-
-queued_count = 0 if network_online else base_queued
-sync_label = "SYNCED" if network_online else "OFFLINE QUEUE"
-
-stage5_payload = {
-    "pole_id": "HUB-A",
-    "stage": 5,
-    "tier": b_tier_upper,
-    "village_b_score": int(b_row["score"]),
-    "seq_no": 42,
-    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-    "inventions": {
-        "water_valve": {
-            "id": "VLV-01",
-            "mode": valve_mode,
-            "flow_lpm": flow_lpm,
-            "demand_shift_target_pct": village_vote_ration,
-            "manual_bypass": "READY",
-        },
-        "food_tag": {
-            "id": "CRT-19",
-            "remaining_h": crate_h,
-            "priority": crate_priority,
-            "model": "Q10 Thermal-Decay",
-        },
-        "health_totem": {
-            "id": "TTM-02",
-            "alert": totem_alert,
-            "wet_bulb_c": wet_bulb_c,
-            "misting": b_row["tier"] != "Green",
-        },
-        "dead_drop": {
-            "id": "DDR-08",
-            "queued_receipts": queued_count,
-            "synced": network_online,
-            "storage": "Append-Only Hash Log",
-        },
-    },
-}
 
 # Sidebar Alert Buttons
 st.sidebar.divider()
@@ -583,16 +501,7 @@ with m4:
     )
 with m5:
     alert_count = len(log_df) if log_df is not None else 0
-    st.metric("Stage 5: Alerts Logged", f"{alert_count}", f"Mesh: {sync_label}")
-
-if show_diagram:
-    try:
-        st.image("assets/el_shield_5stage.png", use_container_width=True)
-    except Exception:
-        st.info(
-            "Diagram image not found at `assets/el_shield_5stage.png`. "
-            "Upload it there anytime—the dashboard works fully without it."
-        )
+    st.metric("Stage 5: Alerts Logged", f"{alert_count}", "Hub 4G + Offline Relay")
 
 st.divider()
 
@@ -670,9 +579,9 @@ st.bar_chart(
 st.divider()
 
 # ==========================================================
-# STAGE 4: SMART WATER-SAVING ACTION + 4 NEW INVENTIONS
+# STAGE 4: SMART WATER-SAVING ACTION
 # ==========================================================
-st.header("🌍 Stage 4: Smart Water-Saving Action, 16×2 LCD & 4 Smart Inventions")
+st.header("🌍 Stage 4: Smart Water-Saving Action & 16×2 LCD Preview")
 st.code(
     f"16x2 LCD PREVIEW (Village B) |  SCORE: {b_row['score']}/100  [{b_row['tier'].upper()}]  |  {b_row['stage_4_action']}",
     language="text",
@@ -682,98 +591,15 @@ a1.success("**GREEN (70–100):** Pump OFF — Routine monitoring")
 a2.warning("**YELLOW (40–69):** Timed Drip — Save water")
 a3.error("**RED (0–39):** Buzzer + Stop Normal Watering")
 
-st.subheader("4 Cross-Sector Physical Inventions (Live Tier-Synced)")
-col_w, col_f, col_h, col_i = st.columns(4)
-
-with col_w:
-    st.markdown(
-        f"""
-        <div class='el-card'>
-            <strong>1. Water — Smart Hydro-Ticket Valve</strong><br/>
-            <small>12V/24V motorized valve + Hall-effect flow sensor + manual bypass</small><hr/>
-            <b>Mode:</b> {valve_mode}<br/>
-            <b>Flow Rate:</b> {flow_lpm} L/min<br/>
-            <b>Demand-Shift Target:</b> {village_vote_ration}% saved<br/>
-            <b>Node ID:</b> VLV-01
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-with col_f:
-    st.markdown(
-        f"""
-        <div class='el-card'>
-            <strong>2. Food — Spoilage-Clock Crate Tag</strong><br/>
-            <small>E-ink/LED tag using Q10 thermal-time decay countdown</small><hr/>
-            <b>Crate ID:</b> CRT-19<br/>
-            <b>Shelf-Life Left:</b> {crate_h} hrs<br/>
-            <b>Dispatch Priority:</b> {crate_priority}<br/>
-            <b>Sync:</b> LoRa Beacon Scan
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-with col_h:
-    st.markdown(
-        f"""
-        <div class='el-card'>
-            <strong>3. Health — Wet-Bulb Shade Totem</strong><br/>
-            <small>Psychrometric sensor, cooling mist/shade & RGB siren</small><hr/>
-            <b>Wet-Bulb Temp:</b> {wet_bulb_c} °C<br/>
-            <b>Alert State:</b> {totem_alert}<br/>
-            <b>Misting:</b> {'ACTIVE' if b_row['tier'] != 'Green' else 'STANDBY'}<br/>
-            <b>Node ID:</b> TTM-02
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-with col_i:
-    st.markdown(
-        f"""
-        <div class='el-card'>
-            <strong>4. Infrastructure — Dead-Drop Proof Receipt</strong><br/>
-            <small>Append-only offline log, QR receipt & store-and-forward</small><hr/>
-            <b>Link State:</b> {sync_label}<br/>
-            <b>Queued Receipts:</b> {queued_count}<br/>
-            <b>Reconciliation:</b> Idempotent Sync<br/>
-            <b>Node ID:</b> DDR-08
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
 st.divider()
 
 # ==========================================================
-# STAGE 5: COMMUNITY NOTIFICATION, LoRa POLES & OFFLINE RELAY
+# STAGE 5: COMMUNITY NOTIFICATION & OFFLINE RELAY
 # ==========================================================
-st.header("🌍 Stage 5: Community Notification, LoRa Relay Poles & Demand-Shift")
+st.header("🌍 Stage 5: Community Notification, Punjabi Alerts & Offline Relay")
 st.info(
-    "📡 **Network Architecture:** 1 Hub Village (Internet / 4G) → Nearby Villages alerted offline via SX1278 LoRa radio relay."
+    "📡 **Network Architecture:** 1 Hub Village (Internet / 4G) → Nearby Villages alerted offline via local radio relay."
 )
-
-p1, p2, p3 = st.columns(3)
-p1.info(
-    "**Hub Village A**\n\n"
-    "12m Water Tank Roof Mast • SX1278 868/915MHz Gateway • Buzzer & Status LEDs"
-)
-p2.info(
-    "**Spoke Village B**\n\n"
-    "9m Solar LoRa Relay Pole • Offline Store-and-Forward Buffer"
-)
-p3.info(
-    "**Spoke Village C**\n\n"
-    "10.5m Canal Ridge Relay Pole • Mesh Hop Link to Hub A"
-)
-
-st.markdown(
-    f"**Active Community Demand-Shift Poll:** Villagers voted to shift/save **{village_vote_ration}%** "
-    "of peak water demand during Yellow/Red windows."
-)
-
 if b_row["tier"] == "Green":
     st.success(
         f"**Village B Status ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}"
@@ -786,9 +612,6 @@ else:
     st.error(
         f"**Village B Alert ({b_row['score']}/100):** {b_row['punjabi_alert']}  |  {b_row['stage_5_outputs']}"
     )
-
-with st.expander("View Live Stage 5 LoRa JSON Payload"):
-    st.code(json.dumps(stage5_payload, indent=2), language="json")
 
 st.subheader("Offline Alert Log (`alerts_log.csv`)")
 if log_df is not None:
